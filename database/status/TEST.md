@@ -1,18 +1,18 @@
-﻿# Estado TEST — Base de datos `sifen-async-bridge-test`
+# Estado TEST — Base de datos `sifen-async-bridge-test`
 
 ## 1. Identificación general
 
-| Campo | Valor |
-|---|---|
-| Proyecto | `sifen-async-bridge` |
-| Ambiente | TEST local |
-| Base verificada | `sifen-async-bridge-test` |
-| Motor | PostgreSQL 18 |
-| Usuario técnico utilizado | `postgres` |
-| Contraseña documentada | No |
-| Fecha de preparación documental | 01/06/2026 |
-| Fecha de ejecución DB-00 | 01/06/2026 |
-| Fecha de ejecución DB-01 | 01/06/2026 |
+| Campo                           | Valor                     |
+| ------------------------------- | ------------------------- |
+| Proyecto                        | `sifen-async-bridge`      |
+| Ambiente                        | TEST local                |
+| Base verificada                 | `sifen-async-bridge-test` |
+| Motor                           | PostgreSQL 18             |
+| Usuario técnico utilizado       | `postgres`                |
+| Contraseña documentada          | No                        |
+| Fecha de preparación documental | 01/06/2026                |
+| Fecha de ejecución DB-00        | 01/06/2026                |
+| Fecha de ejecución DB-01        | 01/06/2026                |
 
 ---
 
@@ -30,16 +30,16 @@ Preparar la estructura operativa de la carpeta `database/`, crear el bootstrap s
 
 ## 4. Archivos preparados
 
-| Archivo | Estado |
-|---|---|
-| `database/README.md` | Preparado |
-| `database/VERSION.md` | Preparado |
-| `database/MIGRATION_RULES.md` | Preparado |
-| `database/bootstrap/000_create_databases.sql` | Preparado y ejecutado |
-| `database/seeds/README.md` | Preparado |
-| `database/status/DEV.md` | Actualizado con evidencia |
-| `database/status/TEST.md` | Actualizado con evidencia |
-| `database/backups/README.md` | Preparado |
+| Archivo                                       | Estado                    |
+| --------------------------------------------- | ------------------------- |
+| `database/README.md`                          | Preparado                 |
+| `database/VERSION.md`                         | Preparado                 |
+| `database/MIGRATION_RULES.md`                 | Preparado                 |
+| `database/bootstrap/000_create_databases.sql` | Preparado y ejecutado     |
+| `database/seeds/README.md`                    | Preparado                 |
+| `database/status/DEV.md`                      | Actualizado con evidencia |
+| `database/status/TEST.md`                     | Actualizado con evidencia |
+| `database/backups/README.md`                  | Preparado                 |
 
 ## 5. Script bootstrap ejecutado
 
@@ -99,9 +99,9 @@ Contraseña para usuario postgres:
 
 ## 11. Evidencia de ejecución DB-00
 
-| Base | Estado |
-|---|---|
-| `sifen-async-bridge` | Creada y verificada |
+| Base                      | Estado              |
+| ------------------------- | ------------------- |
+| `sifen-async-bridge`      | Creada y verificada |
 | `sifen-async-bridge-test` | Creada y verificada |
 
 ## 12. Hallazgos DB-00
@@ -113,7 +113,6 @@ Sin hallazgos técnicos pendientes para TEST.
 ## 13. Observaciones DB-00
 
 - La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
-- La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
 - El script bootstrap se mantuvo separado de las migraciones internas.
 - No se crearon objetos del dominio.
 - No se crearon tablas en `public`.
@@ -122,17 +121,17 @@ Sin hallazgos técnicos pendientes para TEST.
 
 ## 14. Criterios de cierre DB-00 TEST
 
-| Criterio | Estado |
-|---|---|
-| Estructura `database/` preparada | Cumplido |
+| Criterio                                   | Estado   |
+| ------------------------------------------ | -------- |
+| Estructura `database/` preparada           | Cumplido |
 | Bootstrap separado de migraciones internas | Cumplido |
-| Base principal creada o existente | Cumplido |
-| Base test creada o existente | Cumplido |
-| Consulta de verificación ejecutada | Cumplido |
-| Evidencia documentada | Cumplido |
-| Sin scripts destructivos | Cumplido |
-| Sin objetos propios en `public` | Cumplido |
-| Sin secretos versionados | Cumplido |
+| Base principal creada o existente          | Cumplido |
+| Base test creada o existente               | Cumplido |
+| Consulta de verificación ejecutada         | Cumplido |
+| Evidencia documentada                      | Cumplido |
+| Sin scripts destructivos                   | Cumplido |
+| Sin objetos propios en `public`            | Cumplido |
+| Sin secretos versionados                   | Cumplido |
 
 ## 15. Estado de cierre DB-00 TEST
 
@@ -156,14 +155,14 @@ Crear el schema oficial `sifen` y la tabla principal `sifen.facturas` con sus ca
 
 ## 18. Archivos creados o actualizados
 
-| Archivo | Estado |
-|---|---|
-| `database/migrations/000_create_schema.sql` | Creado y ejecutado en TEST |
-| `database/migrations/001_create_facturas.sql` | Creado y ejecutado en TEST |
-| `database/verification/001_verify_structure.sql` | Creado y ejecutado en TEST |
-| `database/verification/002_verify_state_constraints.sql` | Creado y ejecutado en TEST |
-| `database/status/DEV.md` | Actualizado con evidencia DB-01 |
-| `database/VERSION.md` | Pendiente de actualización o actualizado según cierre final |
+| Archivo                                                  | Estado                                                      |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| `database/migrations/000_create_schema.sql`              | Creado y ejecutado en TEST                                  |
+| `database/migrations/001_create_facturas.sql`            | Creado y ejecutado en TEST                                  |
+| `database/verification/001_verify_structure.sql`         | Creado y ejecutado en TEST                                  |
+| `database/verification/002_verify_state_constraints.sql` | Creado y ejecutado en TEST                                  |
+| `database/status/TEST.md`                                | Actualizado con evidencia DB-01                             |
+| `database/VERSION.md`                                    | Pendiente de actualización o actualizado según cierre final |
 
 ## 19. Migración ejecutada: `000_create_schema.sql`
 
@@ -233,35 +232,35 @@ Password for user postgres:
 
 La verificación confirmó las 13 columnas esperadas:
 
-| Columna | Tipo | Nulo | Valor por defecto |
-|---|---|---|---|
-| `id_factura` | `bigint` | NO | Identity |
-| `numero_factura` | `character varying` | NO |  |
-| `ruc_emisor` | `character varying` | NO |  |
-| `ruc_receptor` | `character varying` | NO |  |
-| `fecha_emision` | `timestamp with time zone` | NO |  |
-| `monto_total` | `numeric` | NO |  |
-| `estado` | `character varying` | NO | `'Recibida'` |
-| `xml_generado` | `text` | YES |  |
-| `xml_firmado` | `text` | YES |  |
-| `intentos_envio` | `integer` | NO | `0` |
-| `ultimo_error` | `text` | YES |  |
-| `created_at` | `timestamp with time zone` | NO | `now()` |
-| `updated_at` | `timestamp with time zone` | NO | `now()` |
+| Columna          | Tipo                       | Nulo | Valor por defecto |
+| ---------------- | -------------------------- | ---- | ----------------- |
+| `id_factura`     | `bigint`                   | NO   | Identity          |
+| `numero_factura` | `character varying`        | NO   |                   |
+| `ruc_emisor`     | `character varying`        | NO   |                   |
+| `ruc_receptor`   | `character varying`        | NO   |                   |
+| `fecha_emision`  | `timestamp with time zone` | NO   |                   |
+| `monto_total`    | `numeric`                  | NO   |                   |
+| `estado`         | `character varying`        | NO   | `'Recibida'`      |
+| `xml_generado`   | `text`                     | YES  |                   |
+| `xml_firmado`    | `text`                     | YES  |                   |
+| `intentos_envio` | `integer`                  | NO   | `0`               |
+| `ultimo_error`   | `text`                     | YES  |                   |
+| `created_at`     | `timestamp with time zone` | NO   | `now()`           |
+| `updated_at`     | `timestamp with time zone` | NO   | `now()`           |
 
 ## 24. Verificación de constraints
 
 ### Resultado resumido
 
-| Constraint | Estado |
-|---|---|
-| `ck_facturas_estado_valido` | Verificada |
-| `ck_facturas_intentos_envio_no_negativo` | Verificada |
-| `ck_facturas_monto_total_no_negativo` | Verificada |
-| `ck_facturas_numero_factura_no_vacio` | Verificada |
-| `ck_facturas_ruc_emisor_no_vacio` | Verificada |
-| `ck_facturas_ruc_receptor_no_vacio` | Verificada |
-| `pk_facturas` | Verificada |
+| Constraint                                        | Estado      |
+| ------------------------------------------------- | ----------- |
+| `ck_facturas_estado_valido`                       | Verificada  |
+| `ck_facturas_intentos_envio_no_negativo`          | Verificada  |
+| `ck_facturas_monto_total_no_negativo`             | Verificada  |
+| `ck_facturas_numero_factura_no_vacio`             | Verificada  |
+| `ck_facturas_ruc_emisor_no_vacio`                 | Verificada  |
+| `ck_facturas_ruc_receptor_no_vacio`               | Verificada  |
+| `pk_facturas`                                     | Verificada  |
 | Restricciones `NOT NULL` generadas por PostgreSQL | Verificadas |
 
 Total verificado:
@@ -302,22 +301,130 @@ Sin hallazgos técnicos pendientes para TEST.
 
 ## 28. Criterios de cierre DB-01 TEST
 
+| Criterio                                        | Estado   |
+| ----------------------------------------------- | -------- |
+| Schema `sifen` creado                           | Cumplido |
+| Tabla `sifen.facturas` creada                   | Cumplido |
+| Tabla creada dentro de `sifen` y no en `public` | Cumplido |
+| `id_factura` generado por PostgreSQL            | Cumplido |
+| Estado por defecto `Recibida` definido          | Cumplido |
+| Constraint de estados oficiales definida        | Cumplido |
+| Constraint de monto no negativo definida        | Cumplido |
+| Constraint de intentos no negativos definida    | Cumplido |
+| Constraints de campos no vacíos definidas       | Cumplido |
+| Verificaciones SQL ejecutadas                   | Cumplido |
+| Evidencia documentada                           | Cumplido |
+| Sin secretos versionados                        | Cumplido |
+
+## 29. Estado de cierre DB-01 TEST
+
+```text
+Aprobado.
+```
+
+---
+---
+
+# Cierre DB-02 - Tabla sifen.factura_eventos
+
+## Estado
+
+Aprobado en TEST.
+
+## Objetivo de la fase
+
+Crear la tabla historica `sifen.factura_eventos` en la base de pruebas local para registrar eventos cronologicos, transiciones de estado, procesos de origen, errores sanitizados y trazabilidad mediante `trace_id`.
+
+## Archivos ejecutados o actualizados
+
+| Archivo | Estado |
+|---|---|
+| `database/migrations/002_create_factura_eventos.sql` | Ejecutado en TEST |
+| `database/verification/001_verify_structure.sql` | Actualizado y ejecutado en TEST |
+| `database/verification/002_verify_state_constraints.sql` | Actualizado y ejecutado en TEST |
+
+## Objetos creados o verificados
+
+| Objeto | Estado |
+|---|---|
+| `sifen.factura_eventos` | Creado |
+| `pk_factura_eventos` | Verificada |
+| `fk_factura_eventos_facturas` | Verificada |
+| `ck_factura_eventos_estado_anterior_valido` | Verificada |
+| `ck_factura_eventos_estado_nuevo_valido` | Verificada |
+| `ck_factura_eventos_proceso_origen_valido` | Verificada |
+| `ck_factura_eventos_intento_no_negativo` | Verificada |
+| `ck_factura_eventos_descripcion_no_vacia` | Verificada |
+
+## Evidencia principal
+
+- El schema `sifen` existe.
+- Las tablas `sifen.facturas` y `sifen.factura_eventos` existen.
+- La verificacion de estructura devolvio 2 tablas.
+- La verificacion de columnas devolvio 24 columnas en total.
+- `id_factura_evento` fue validado como `GENERATED ALWAYS AS IDENTITY`.
+- `id_factura` en `sifen.facturas` se mantiene como `GENERATED ALWAYS AS IDENTITY`.
+- La verificacion de constraints devolvio 30 filas.
+- La FK `fk_factura_eventos_facturas` referencia correctamente `sifen.facturas(id_factura)`.
+- No se crearon objetos propios del dominio en `public`.
+- No se registraron secretos, contrasenas, certificados ni stack traces.
+
+## Resultado resumido de estructura
+
+```text
+schema_name
+-----------
+sifen
+(1 row)
+
+table_schema | table_name
+-------------+-----------------
+sifen        | factura_eventos
+sifen        | facturas
+(2 rows)
+
+Total columnas verificadas: 24 rows
+```
+
+## Resultado resumido de constraints
+
+```text
+Constraints verificadas: 30 rows
+
+Incluye:
+- pk_facturas
+- pk_factura_eventos
+- fk_factura_eventos_facturas
+- ck_facturas_estado_valido
+- ck_factura_eventos_estado_anterior_valido
+- ck_factura_eventos_estado_nuevo_valido
+- ck_factura_eventos_proceso_origen_valido
+- ck_factura_eventos_descripcion_no_vacia
+```
+
+## Hallazgos
+
+```text
+Sin hallazgos tecnicos pendientes para TEST.
+```
+
+## Criterios de cierre DB-02 TEST
+
 | Criterio | Estado |
 |---|---|
-| Schema `sifen` creado | Cumplido |
-| Tabla `sifen.facturas` creada | Cumplido |
+| Tabla `sifen.factura_eventos` creada | Cumplido |
 | Tabla creada dentro de `sifen` y no en `public` | Cumplido |
-| `id_factura` generado por PostgreSQL | Cumplido |
-| Estado por defecto `Recibida` definido | Cumplido |
-| Constraint de estados oficiales definida | Cumplido |
-| Constraint de monto no negativo definida | Cumplido |
-| Constraint de intentos no negativos definida | Cumplido |
-| Constraints de campos no vacíos definidas | Cumplido |
+| `id_factura_evento` generado por PostgreSQL | Cumplido |
+| FK hacia `sifen.facturas(id_factura)` definida | Cumplido |
+| Estados oficiales validados por constraint | Cumplido |
+| Procesos de origen oficiales validados por constraint | Cumplido |
+| Constraint de intento no negativo definida | Cumplido |
+| Constraint de descripcion no vacia definida | Cumplido |
 | Verificaciones SQL ejecutadas | Cumplido |
 | Evidencia documentada | Cumplido |
 | Sin secretos versionados | Cumplido |
 
-## 29. Estado de cierre DB-01 TEST
+## Estado de cierre DB-02 TEST
 
 ```text
 Aprobado.

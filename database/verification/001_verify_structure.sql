@@ -1,10 +1,6 @@
--- Fase DB-01: Verificacion de estructura basica.
+-- database/verification/001_verify_structure.sql
+-- Verificacion de estructura general del schema sifen.
 -- Proyecto: sifen-async-bridge
--- Motor objetivo: PostgreSQL
---
--- Objetivo:
--- Verificar que existe el schema oficial sifen
--- y que existe la tabla principal sifen.facturas.
 
 SELECT
     schema_name
@@ -16,15 +12,19 @@ SELECT
     table_name
 FROM information_schema.tables
 WHERE table_schema = 'sifen'
-  AND table_name = 'facturas'
+  AND table_name IN ('facturas', 'factura_eventos')
 ORDER BY table_schema, table_name;
 
 SELECT
+    table_schema,
+    table_name,
     column_name,
     data_type,
     is_nullable,
-    column_default
+    column_default,
+    is_identity,
+    identity_generation
 FROM information_schema.columns
 WHERE table_schema = 'sifen'
-  AND table_name = 'facturas'
-ORDER BY ordinal_position;
+  AND table_name IN ('facturas', 'factura_eventos')
+ORDER BY table_name, ordinal_position;
