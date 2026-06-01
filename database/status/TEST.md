@@ -1,31 +1,53 @@
 ﻿# Estado TEST — Base de datos `sifen-async-bridge-test`
 
-## 1. Identificación
+## 1. Identificación general
 
 | Campo | Valor |
 |---|---|
 | Proyecto | `sifen-async-bridge` |
 | Ambiente | TEST local |
-| Fase | DB-00 |
-| Estado | Aprobado para DB-00 |
 | Base verificada | `sifen-async-bridge-test` |
-| Fecha de preparación documental | 01/06/2026 |
-| Fecha de ejecución | 01/06/2026 |
 | Motor | PostgreSQL 18 |
 | Usuario técnico utilizado | `postgres` |
 | Contraseña documentada | No |
+| Fecha de preparación documental | 01/06/2026 |
+| Fecha de ejecución DB-00 | 01/06/2026 |
+| Fecha de ejecución DB-01 | 01/06/2026 |
 
-## 2. Ejecución del bootstrap
+---
 
-La base de pruebas local fue creada mediante el mismo script bootstrap de la Fase DB-00.
+# Fase DB-00 — Preparación documental y estructura `database/`
 
-Script ejecutado:
+## 2. Estado de la fase
+
+```text
+Aprobado para DB-00.
+```
+
+## 3. Objetivo de la fase
+
+Preparar la estructura operativa de la carpeta `database/`, crear el bootstrap separado para bases locales y verificar la existencia de las bases requeridas para el proyecto.
+
+## 4. Archivos preparados
+
+| Archivo | Estado |
+|---|---|
+| `database/README.md` | Preparado |
+| `database/VERSION.md` | Preparado |
+| `database/MIGRATION_RULES.md` | Preparado |
+| `database/bootstrap/000_create_databases.sql` | Preparado y ejecutado |
+| `database/seeds/README.md` | Preparado |
+| `database/status/DEV.md` | Actualizado con evidencia |
+| `database/status/TEST.md` | Actualizado con evidencia |
+| `database/backups/README.md` | Preparado |
+
+## 5. Script bootstrap ejecutado
 
 ```text
 database/bootstrap/000_create_databases.sql
 ```
 
-Comando ejecutado:
+## 6. Comando ejecutado
 
 ```powershell
 & "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
@@ -36,7 +58,7 @@ Comando ejecutado:
   -f "database/bootstrap/000_create_databases.sql"
 ```
 
-Resultado obtenido:
+## 7. Resultado obtenido
 
 ```text
 Contraseña para usuario postgres:
@@ -44,7 +66,7 @@ CREATE DATABASE
 CREATE DATABASE
 ```
 
-## 3. Consulta de verificación ejecutada
+## 8. Consulta de verificación ejecutada
 
 ```sql
 SELECT datname
@@ -53,7 +75,7 @@ WHERE datname IN ('sifen-async-bridge', 'sifen-async-bridge-test')
 ORDER BY datname;
 ```
 
-Comando utilizado:
+## 9. Comando de verificación utilizado
 
 ```powershell
 & "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
@@ -64,7 +86,7 @@ Comando utilizado:
   -c "SELECT datname FROM pg_database WHERE datname IN ('sifen-async-bridge', 'sifen-async-bridge-test') ORDER BY datname;"
 ```
 
-Resultado obtenido:
+## 10. Resultado de verificación
 
 ```text
 Contraseña para usuario postgres:
@@ -75,50 +97,228 @@ Contraseña para usuario postgres:
 (2 filas)
 ```
 
-## 4. Evidencia de ejecución
-
-La base de pruebas local requerida para la Fase DB-00 fue creada y verificada correctamente:
-
-| Base | Estado |
-|---|---|
-| `sifen-async-bridge-test` | Creada y verificada |
-
-La salida de verificación también confirma la existencia de la base principal local:
+## 11. Evidencia de ejecución DB-00
 
 | Base | Estado |
 |---|---|
 | `sifen-async-bridge` | Creada y verificada |
+| `sifen-async-bridge-test` | Creada y verificada |
 
-## 5. Hallazgos
+## 12. Hallazgos DB-00
 
 ```text
 Sin hallazgos técnicos pendientes para TEST.
 ```
 
-## 6. Observaciones
+## 13. Observaciones DB-00
 
-- La base de pruebas local `sifen-async-bridge-test` fue creada correctamente.
-- La base queda disponible para futuras pruebas de migraciones internas.
+- La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
+- La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
+- El script bootstrap se mantuvo separado de las migraciones internas.
 - No se crearon objetos del dominio.
 - No se crearon tablas en `public`.
 - No se ejecutaron scripts destructivos.
 - No se registraron contraseñas, certificados, tokens ni secretos en archivos versionados.
-- La Fase DB-00 queda lista para commit local y para preparar la Fase DB-01.
 
-## 7. Criterios de cierre TEST
+## 14. Criterios de cierre DB-00 TEST
 
 | Criterio | Estado |
 |---|---|
-| Base test creada o existente | Cumplido |
+| Estructura `database/` preparada | Cumplido |
 | Bootstrap separado de migraciones internas | Cumplido |
+| Base principal creada o existente | Cumplido |
+| Base test creada o existente | Cumplido |
 | Consulta de verificación ejecutada | Cumplido |
 | Evidencia documentada | Cumplido |
 | Sin scripts destructivos | Cumplido |
 | Sin objetos propios en `public` | Cumplido |
 | Sin secretos versionados | Cumplido |
 
-## 8. Estado de cierre TEST
+## 15. Estado de cierre DB-00 TEST
 
 ```text
-Aprobado para DB-00.
+Aprobado.
+```
+
+---
+
+# Fase DB-01 — Schema `sifen` y tabla `sifen.facturas`
+
+## 16. Estado de la fase
+
+```text
+Aprobado en TEST.
+```
+
+## 17. Objetivo de la fase
+
+Crear el schema oficial `sifen` y la tabla principal `sifen.facturas` con sus campos mínimos, restricciones de integridad y estados oficiales.
+
+## 18. Archivos creados o actualizados
+
+| Archivo | Estado |
+|---|---|
+| `database/migrations/000_create_schema.sql` | Creado y ejecutado en TEST |
+| `database/migrations/001_create_facturas.sql` | Creado y ejecutado en TEST |
+| `database/verification/001_verify_structure.sql` | Creado y ejecutado en TEST |
+| `database/verification/002_verify_state_constraints.sql` | Creado y ejecutado en TEST |
+| `database/status/DEV.md` | Actualizado con evidencia DB-01 |
+| `database/VERSION.md` | Pendiente de actualización o actualizado según cierre final |
+
+## 19. Migración ejecutada: `000_create_schema.sql`
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge-test" `
+  -f "database/migrations/000_create_schema.sql"
+```
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+CREATE SCHEMA
+COMMENT
+```
+
+## 20. Verificación del schema `sifen`
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+ schema_name
+-------------
+ sifen
+(1 row)
+```
+
+## 21. Migración ejecutada: `001_create_facturas.sql`
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+CREATE TABLE
+COMMENT
+COMMENT
+COMMENT
+COMMENT
+COMMENT
+COMMENT
+```
+
+## 22. Verificación de existencia de tabla
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+ table_schema | table_name
+--------------+------------
+ sifen        | facturas
+(1 row)
+```
+
+## 23. Verificación de estructura de columnas
+
+La verificación confirmó las 13 columnas esperadas:
+
+| Columna | Tipo | Nulo | Valor por defecto |
+|---|---|---|---|
+| `id_factura` | `bigint` | NO | Identity |
+| `numero_factura` | `character varying` | NO |  |
+| `ruc_emisor` | `character varying` | NO |  |
+| `ruc_receptor` | `character varying` | NO |  |
+| `fecha_emision` | `timestamp with time zone` | NO |  |
+| `monto_total` | `numeric` | NO |  |
+| `estado` | `character varying` | NO | `'Recibida'` |
+| `xml_generado` | `text` | YES |  |
+| `xml_firmado` | `text` | YES |  |
+| `intentos_envio` | `integer` | NO | `0` |
+| `ultimo_error` | `text` | YES |  |
+| `created_at` | `timestamp with time zone` | NO | `now()` |
+| `updated_at` | `timestamp with time zone` | NO | `now()` |
+
+## 24. Verificación de constraints
+
+### Resultado resumido
+
+| Constraint | Estado |
+|---|---|
+| `ck_facturas_estado_valido` | Verificada |
+| `ck_facturas_intentos_envio_no_negativo` | Verificada |
+| `ck_facturas_monto_total_no_negativo` | Verificada |
+| `ck_facturas_numero_factura_no_vacio` | Verificada |
+| `ck_facturas_ruc_emisor_no_vacio` | Verificada |
+| `ck_facturas_ruc_receptor_no_vacio` | Verificada |
+| `pk_facturas` | Verificada |
+| Restricciones `NOT NULL` generadas por PostgreSQL | Verificadas |
+
+Total verificado:
+
+```text
+17 rows
+```
+
+## 25. Verificación de identidad de `id_factura`
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+ column_name | is_identity | identity_generation
+-------------+-------------+---------------------
+ id_factura  | YES         | ALWAYS
+(1 row)
+```
+
+## 26. Evidencia principal DB-01 TEST
+
+- Schema `sifen` creado correctamente.
+- Tabla `sifen.facturas` creada correctamente.
+- Tabla ubicada en schema `sifen`, no en `public`.
+- Se verificaron 13 columnas esperadas.
+- Se verificaron 17 constraints.
+- `id_factura` fue validado como `GENERATED ALWAYS AS IDENTITY`.
+- No se crearon objetos fuera del contrato de DB-01.
+- No se registraron secretos ni credenciales en scripts versionados.
+
+## 27. Hallazgos DB-01 TEST
+
+```text
+Sin hallazgos técnicos pendientes para TEST.
+```
+
+## 28. Criterios de cierre DB-01 TEST
+
+| Criterio | Estado |
+|---|---|
+| Schema `sifen` creado | Cumplido |
+| Tabla `sifen.facturas` creada | Cumplido |
+| Tabla creada dentro de `sifen` y no en `public` | Cumplido |
+| `id_factura` generado por PostgreSQL | Cumplido |
+| Estado por defecto `Recibida` definido | Cumplido |
+| Constraint de estados oficiales definida | Cumplido |
+| Constraint de monto no negativo definida | Cumplido |
+| Constraint de intentos no negativos definida | Cumplido |
+| Constraints de campos no vacíos definidas | Cumplido |
+| Verificaciones SQL ejecutadas | Cumplido |
+| Evidencia documentada | Cumplido |
+| Sin secretos versionados | Cumplido |
+
+## 29. Estado de cierre DB-01 TEST
+
+```text
+Aprobado.
 ```
