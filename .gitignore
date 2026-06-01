@@ -1,0 +1,31 @@
+﻿# Rust
+/target/
+
+# Variables de entorno
+.env
+.env.*
+!.env.example
+
+# Editores
+.vscode/
+.idea/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Backups o dumps de base de datos
+*.backup
+*.dump
+*.sql.gz
+database/backups/*.backup
+database/backups/*.dump
+database/backups/*.sql.gz
+
+# Certificados y secretos locales
+certs/*
+!certs/.gitkeep
+*.p12
+*.pfx
+*.key
+*.pem
