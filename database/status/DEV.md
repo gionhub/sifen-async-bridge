@@ -901,3 +901,51 @@ La validación confirma que:
 **DEV aprobado para DB-05.**
 
 ---
+
+---
+
+## DB-06 - Evidencia final y cierre del contrato PostgreSQL
+
+**Fecha de verificacion:** 02/06/2026
+**Base de datos:** `sifen-async-bridge`
+**Script ejecutado:** `database/verification/006_verify_final_contract.sql`
+**Estado:** **APROBADO**
+**Commit base DB-05:** `4738ee8 test(db-fase-05): validar encolado transaccional`
+
+### Resultado de la verificacion
+
+La verificacion final del contrato PostgreSQL fue ejecutada correctamente en el ambiente DEV utilizando `ON_ERROR_STOP=1`.
+
+Se validaron correctamente los siguientes elementos:
+
+- existencia de los schemas `sifen` y `pgmq`;
+- existencia de las tablas `sifen.facturas` y `sifen.factura_eventos`;
+- existencia de las constraints principales del contrato;
+- existencia de los indices tecnicos y de consulta definidos en DB-04;
+- existencia de las colas oficiales `sifen_jobs` y `sifen_dlq`;
+- listado correcto de las colas mediante `pgmq.list_queues()`;
+- ausencia de objetos propios del contrato en el schema `public`;
+- ejecucion correcta de la puerta final de validacion.
+
+### Evidencia final observada
+
+El script finalizo con el siguiente resultado:
+
+```text
+NOTICE:  DB-06 OK: contrato PostgreSQL final validado correctamente.
+DO
+```
+
+### Observacion tecnica
+
+Durante la captura de salida con PowerShell y `Tee-Object`, el mensaje `NOTICE` fue mostrado como `RemoteException`. Este comportamiento no representa un error SQL, ya que el script no emitio `ERROR`, no activo ningun `RAISE EXCEPTION` y termino correctamente con `DO`.
+
+### Dictamen DEV
+
+El contrato PostgreSQL final queda **APROBADO en DEV** para consumo posterior desde el backend Rust con SQLx.
+
+Referencia documental de cierre:
+
+```text
+database/status/DB_CONTRACT_CLOSURE.md
+```

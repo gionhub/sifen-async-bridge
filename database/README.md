@@ -82,3 +82,48 @@ La Fase DB-00 queda preparada a nivel documental y operativo. Su cierre final re
 
 - `database/status/DEV.md`
 - `database/status/TEST.md`
+
+
+---
+
+## DB-06 - Evidencia final y cierre del contrato PostgreSQL
+
+La Fase DB-06 cierra el contrato PostgreSQL inicial del proyecto `sifen-async-bridge`.
+
+Esta fase no introduce cambios estructurales permanentes. No crea tablas, columnas, constraints, indices, funciones, triggers, schemas ni colas nuevas.
+
+### Script de verificacion final
+
+```text
+database/verification/006_verify_final_contract.sql
+```
+
+Este script valida de forma read-only:
+
+- existencia del schema `sifen`;
+- existencia de las tablas `sifen.facturas` y `sifen.factura_eventos`;
+- constraints principales del contrato;
+- indices tecnicos y de consulta definidos en DB-04;
+- instalacion operativa de PGMQ SQL-only;
+- existencia de las colas oficiales `sifen_jobs` y `sifen_dlq`;
+- listado de colas mediante `pgmq.list_queues()`;
+- ausencia de objetos propios del contrato en el schema `public`.
+
+### Ambientes verificados
+
+| Ambiente | Base de datos | Estado |
+|---|---|---|
+| DEV | `sifen-async-bridge` | Aprobado |
+| TEST | `sifen-async-bridge-test` | Aprobado |
+
+### Documento de cierre
+
+La evidencia consolidada del cierre se registra en:
+
+```text
+database/status/DB_CONTRACT_CLOSURE.md
+```
+
+### Estado del contrato
+
+El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde el backend Rust con SQLx.

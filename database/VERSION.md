@@ -228,3 +228,41 @@ Este archivo debe actualizarse al finalizar cada fase DB, indicando:
 4. ambiente utilizado;
 5. estado final;
 6. referencia a evidencia en `database/status/` o documento de cierre correspondiente.
+
+
+---
+
+## Version 0.6.0-db06 - Cierre del contrato PostgreSQL
+
+| Campo | Valor |
+|---|---|
+| Fase cerrada | DB-06 |
+| Version documental | 0.6.0-db06 |
+| Fecha de cierre | 02/06/2026 |
+| Commit base | 4738ee8 test(db-fase-05): validar encolado transaccional |
+| Estado | Aprobado en DEV y TEST |
+
+### Resumen de cierre
+
+La Fase DB-06 consolida la evidencia final del contrato PostgreSQL construido desde DB-00 hasta DB-05.
+
+Se valido correctamente:
+
+- schema oficial `sifen`;
+- tablas `sifen.facturas` y `sifen.factura_eventos`;
+- constraints principales del contrato;
+- indices tecnicos y de consulta DB-04;
+- PGMQ SQL-only;
+- colas oficiales `sifen_jobs` y `sifen_dlq`;
+- ausencia de objetos propios del contrato en `public`;
+- verificacion final mediante `database/verification/006_verify_final_contract.sql`.
+
+### Evidencia resumida
+
+| Fase | Resultado |
+|---|---|
+| DB-06 | Contrato PostgreSQL final validado en DEV y TEST; estructura, constraints, indices, PGMQ, colas y evidencia transaccional consolidadas. |
+
+### Proxima version esperada
+
+Sin fase DB posterior definida en este contrato inicial.
