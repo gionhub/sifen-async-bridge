@@ -112,12 +112,12 @@ Sin hallazgos técnicos pendientes para TEST.
 
 ## 13. Observaciones DB-00
 
-- La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
-- El script bootstrap se mantuvo separado de las migraciones internas.
-- No se crearon objetos del dominio.
-- No se crearon tablas en `public`.
-- No se ejecutaron scripts destructivos.
-- No se registraron contraseñas, certificados, tokens ni secretos en archivos versionados.
+* La base local de pruebas `sifen-async-bridge-test` fue creada correctamente.
+* El script bootstrap se mantuvo separado de las migraciones internas.
+* No se crearon objetos del dominio.
+* No se crearon tablas en `public`.
+* No se ejecutaron scripts destructivos.
+* No se registraron contraseñas, certificados, tokens ni secretos en archivos versionados.
 
 ## 14. Criterios de cierre DB-00 TEST
 
@@ -284,14 +284,14 @@ Password for user postgres:
 
 ## 26. Evidencia principal DB-01 TEST
 
-- Schema `sifen` creado correctamente.
-- Tabla `sifen.facturas` creada correctamente.
-- Tabla ubicada en schema `sifen`, no en `public`.
-- Se verificaron 13 columnas esperadas.
-- Se verificaron 17 constraints.
-- `id_factura` fue validado como `GENERATED ALWAYS AS IDENTITY`.
-- No se crearon objetos fuera del contrato de DB-01.
-- No se registraron secretos ni credenciales en scripts versionados.
+* Schema `sifen` creado correctamente.
+* Tabla `sifen.facturas` creada correctamente.
+* Tabla ubicada en schema `sifen`, no en `public`.
+* Se verificaron 13 columnas esperadas.
+* Se verificaron 17 constraints.
+* `id_factura` fue validado como `GENERATED ALWAYS AS IDENTITY`.
+* No se crearon objetos fuera del contrato de DB-01.
+* No se registraron secretos ni credenciales en scripts versionados.
 
 ## 27. Hallazgos DB-01 TEST
 
@@ -357,16 +357,16 @@ Crear la tabla historica `sifen.factura_eventos` en la base de pruebas local par
 
 ## Evidencia principal
 
-- El schema `sifen` existe.
-- Las tablas `sifen.facturas` y `sifen.factura_eventos` existen.
-- La verificacion de estructura devolvio 2 tablas.
-- La verificacion de columnas devolvio 24 columnas en total.
-- `id_factura_evento` fue validado como `GENERATED ALWAYS AS IDENTITY`.
-- `id_factura` en `sifen.facturas` se mantiene como `GENERATED ALWAYS AS IDENTITY`.
-- La verificacion de constraints devolvio 30 filas.
-- La FK `fk_factura_eventos_facturas` referencia correctamente `sifen.facturas(id_factura)`.
-- No se crearon objetos propios del dominio en `public`.
-- No se registraron secretos, contrasenas, certificados ni stack traces.
+* El schema `sifen` existe.
+* Las tablas `sifen.facturas` y `sifen.factura_eventos` existen.
+* La verificacion de estructura devolvio 2 tablas.
+* La verificacion de columnas devolvio 24 columnas en total.
+* `id_factura_evento` fue validado como `GENERATED ALWAYS AS IDENTITY`.
+* `id_factura` en `sifen.facturas` se mantiene como `GENERATED ALWAYS AS IDENTITY`.
+* La verificacion de constraints devolvio 30 filas.
+* La FK `fk_factura_eventos_facturas` referencia correctamente `sifen.facturas(id_factura)`.
+* No se crearon objetos propios del dominio en `public`.
+* No se registraron secretos, contrasenas, certificados ni stack traces.
 
 ## Resultado resumido de estructura
 
@@ -760,3 +760,143 @@ No se modificaron tablas, columnas, constraints ni datos.
 ### Estado final DEV
 
 La Fase DB-04 queda aprobada en entorno DEV.
+
+---
+
+## Fase DB-05 — Verificación transaccional `insert + evento + enqueue`
+
+**Fecha de ejecución:** 02/06/2026
+**Ambiente:** TEST
+**Base de datos:** `sifen-async-bridge-test`
+**Estado:** Aprobado
+
+### Objetivo
+
+Validar que la recepción inicial de una factura puede ejecutarse como una operación atómica compuesta por:
+
+1. inserción de factura en `sifen.facturas`;
+2. registro de evento inicial en `sifen.factura_eventos`;
+3. encolado de job en la cola oficial `sifen_jobs` mediante `pgmq.send`.
+
+La fase DB-05 no creó ni modificó tablas, columnas, constraints, índices, funciones, triggers, schemas, colas ni lógica permanente de base de datos.
+
+### Archivo de verificación ejecutado
+
+```text
+database/verification/005_verify_transactional_enqueue.sql
+```
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge-test" `
+  -v ON_ERROR_STOP=1 `
+  -f "database/verification/005_verify_transactional_enqueue.sql"
+```
+
+### Resultado de operación transaccional exitosa
+
+La operación `insert factura + evento inicial + enqueue` fue ejecutada correctamente dentro de una transacción.
+
+Evidencia obtenida:
+
+| Campo               | Valor                                  |
+| ------------------- | -------------------------------------- |
+| `id_factura`        | `1`                                    |
+| `numero_factura`    | `DB05-111111104`                       |
+| `estado`            | `Recibida`                             |
+| `id_factura_evento` | `1`                                    |
+| `estado_nuevo`      | `Recibida`                             |
+| `proceso_origen`    | `api_recepcion`                        |
+| `trace_id`          | `00000000-0000-5000-8000-000000000005` |
+| `msg_id`            | `1`                                    |
+
+### Payload encolado en `sifen_jobs`
+
+```json
+{
+  "attempt": 0,
+  "traceId": "00000000-0000-5000-8000-000000000005",
+  "createdAt": "2026-06-02T17:11:11Z",
+  "facturaId": 1
+}
+```
+
+El payload quedó visible mediante lectura diagnóstica sobre `pgmq.q_sifen_jobs`, sin consumir, archivar, borrar ni modificar mensajes de PGMQ.
+
+### Puerta de validación
+
+La puerta de validación con `RAISE EXCEPTION` finalizó correctamente.
+
+Resultado:
+
+```text
+DO
+```
+
+No se detectó ausencia de factura, evento inicial ni job encolado.
+
+### Prueba controlada de rollback
+
+La prueba de rollback controlado fue ejecutada mediante fallo simulado con el `trace_id`:
+
+```text
+00000000-0000-5000-8000-000000000105
+```
+
+Resultado:
+
+```text
+NOTICE: DB-05 OK: rollback controlado validado; no quedaron residuos para trace_id=00000000-0000-5000-8000-000000000105
+```
+
+### Verificación final de residuos del rollback
+
+| Verificación                   | Total |
+| ------------------------------ | ----: |
+| `facturas_rollback_residuales` |   `0` |
+| `eventos_rollback_residuales`  |   `0` |
+| `jobs_rollback_residuales`     |   `0` |
+
+### Hallazgos
+
+No se identificaron errores en TEST.
+
+La validación confirma que:
+
+* la factura simulada fue insertada correctamente;
+* el evento inicial fue registrado correctamente;
+* el job inicial fue encolado correctamente en `sifen_jobs`;
+* el payload contiene `facturaId`, `traceId`, `attempt` y `createdAt`;
+* el evento y el job quedaron vinculados por `facturaId` y `traceId`;
+* el rollback controlado no dejó residuos;
+* no se crearon objetos en `public`;
+* no se modificaron estructuras del contrato físico;
+* no se modificaron objetos internos de PGMQ.
+
+### Criterios de cierre TEST
+
+| Criterio                                                                      | Estado   |
+| ----------------------------------------------------------------------------- | -------- |
+| Script `005_verify_transactional_enqueue.sql` ejecutado con `ON_ERROR_STOP=1` | Cumplido |
+| Factura simulada insertada en `sifen.facturas`                                | Cumplido |
+| Evento inicial registrado en `sifen.factura_eventos`                          | Cumplido |
+| Job inicial encolado en `sifen_jobs`                                          | Cumplido |
+| Payload validado en `pgmq.q_sifen_jobs`                                       | Cumplido |
+| Puerta `RAISE EXCEPTION` sin errores                                          | Cumplido |
+| Rollback controlado ejecutado                                                 | Cumplido |
+| Rollback sin residuos de factura                                              | Cumplido |
+| Rollback sin residuos de evento                                               | Cumplido |
+| Rollback sin residuos de job                                                  | Cumplido |
+| Sin migración estructural DB-05                                               | Cumplido |
+| Sin modificación de objetos PGMQ                                              | Cumplido |
+
+### Estado final TEST
+
+**TEST aprobado para DB-05.**
+
+---
