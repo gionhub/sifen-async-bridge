@@ -323,7 +323,6 @@ Aprobado.
 ```
 
 ---
----
 
 # Cierre DB-02 - Tabla sifen.factura_eventos
 
@@ -337,24 +336,24 @@ Crear la tabla historica `sifen.factura_eventos` en la base de pruebas local par
 
 ## Archivos ejecutados o actualizados
 
-| Archivo | Estado |
-|---|---|
-| `database/migrations/002_create_factura_eventos.sql` | Ejecutado en TEST |
-| `database/verification/001_verify_structure.sql` | Actualizado y ejecutado en TEST |
+| Archivo                                                  | Estado                          |
+| -------------------------------------------------------- | ------------------------------- |
+| `database/migrations/002_create_factura_eventos.sql`     | Ejecutado en TEST               |
+| `database/verification/001_verify_structure.sql`         | Actualizado y ejecutado en TEST |
 | `database/verification/002_verify_state_constraints.sql` | Actualizado y ejecutado en TEST |
 
 ## Objetos creados o verificados
 
-| Objeto | Estado |
-|---|---|
-| `sifen.factura_eventos` | Creado |
-| `pk_factura_eventos` | Verificada |
-| `fk_factura_eventos_facturas` | Verificada |
+| Objeto                                      | Estado     |
+| ------------------------------------------- | ---------- |
+| `sifen.factura_eventos`                     | Creado     |
+| `pk_factura_eventos`                        | Verificada |
+| `fk_factura_eventos_facturas`               | Verificada |
 | `ck_factura_eventos_estado_anterior_valido` | Verificada |
-| `ck_factura_eventos_estado_nuevo_valido` | Verificada |
-| `ck_factura_eventos_proceso_origen_valido` | Verificada |
-| `ck_factura_eventos_intento_no_negativo` | Verificada |
-| `ck_factura_eventos_descripcion_no_vacia` | Verificada |
+| `ck_factura_eventos_estado_nuevo_valido`    | Verificada |
+| `ck_factura_eventos_proceso_origen_valido`  | Verificada |
+| `ck_factura_eventos_intento_no_negativo`    | Verificada |
+| `ck_factura_eventos_descripcion_no_vacia`   | Verificada |
 
 ## Evidencia principal
 
@@ -410,21 +409,223 @@ Sin hallazgos tecnicos pendientes para TEST.
 
 ## Criterios de cierre DB-02 TEST
 
-| Criterio | Estado |
-|---|---|
-| Tabla `sifen.factura_eventos` creada | Cumplido |
-| Tabla creada dentro de `sifen` y no en `public` | Cumplido |
-| `id_factura_evento` generado por PostgreSQL | Cumplido |
-| FK hacia `sifen.facturas(id_factura)` definida | Cumplido |
-| Estados oficiales validados por constraint | Cumplido |
+| Criterio                                              | Estado   |
+| ----------------------------------------------------- | -------- |
+| Tabla `sifen.factura_eventos` creada                  | Cumplido |
+| Tabla creada dentro de `sifen` y no en `public`       | Cumplido |
+| `id_factura_evento` generado por PostgreSQL           | Cumplido |
+| FK hacia `sifen.facturas(id_factura)` definida        | Cumplido |
+| Estados oficiales validados por constraint            | Cumplido |
 | Procesos de origen oficiales validados por constraint | Cumplido |
-| Constraint de intento no negativo definida | Cumplido |
-| Constraint de descripcion no vacia definida | Cumplido |
-| Verificaciones SQL ejecutadas | Cumplido |
-| Evidencia documentada | Cumplido |
-| Sin secretos versionados | Cumplido |
+| Constraint de intento no negativo definida            | Cumplido |
+| Constraint de descripcion no vacia definida           | Cumplido |
+| Verificaciones SQL ejecutadas                         | Cumplido |
+| Evidencia documentada                                 | Cumplido |
+| Sin secretos versionados                              | Cumplido |
 
 ## Estado de cierre DB-02 TEST
+
+```text
+Aprobado.
+```
+
+---
+
+# Cierre DB-03 - PGMQ SQL-only y colas oficiales
+
+## Estado
+
+Aprobado en DEV.
+
+## Objetivo de la fase
+
+Habilitar la capacidad de colas asincrónicas mediante PGMQ en modo SQL-only y crear las colas oficiales del contrato de base de datos para el proyecto `sifen-async-bridge`.
+
+## Contexto técnico
+
+Durante la preparación de DB-03 se verificó que la extensión `pgmq` no estaba disponible en la instalación local de PostgreSQL 18.3 mediante `pg_available_extensions`.
+
+Por esta razón, se instaló PGMQ en modo SQL-only ejecutando el script externo:
+
+```text
+C:\Proyectos\externos\pgmq\pgmq-extension\sql\pgmq.sql
+```
+
+La instalación SQL-only fue documentada en el archivo de evidencia técnica:
+
+```text
+EVIDENCIA_TECNICA_DB03A_INSTALACION_PGMQ_SQL_ONLY.md
+```
+
+## Archivos ejecutados o actualizados
+
+| Archivo                                                  | Estado                                       |
+| -------------------------------------------------------- | -------------------------------------------- |
+| `database/migrations/003_enable_pgmq_and_queues.sql`     | Ejecutado en DEV                             |
+| `database/verification/003_verify_pgmq_queues.sql`       | Creado y ejecutado en DEV                    |
+| `C:\Proyectos\externos\pgmq\pgmq-extension\sql\pgmq.sql` | Ejecutado como prerrequisito SQL-only en DEV |
+| `EVIDENCIA_TECNICA_DB03A_INSTALACION_PGMQ_SQL_ONLY.md`   | Creado como evidencia técnica de instalación |
+
+## Prerrequisito ejecutado: instalación PGMQ SQL-only
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge" `
+  -f "C:\Proyectos\externos\pgmq\pgmq-extension\sql\pgmq.sql"
+```
+
+## Migración ejecutada: `003_enable_pgmq_and_queues.sql`
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge" `
+  -v ON_ERROR_STOP=1 `
+  -f "database/migrations/003_enable_pgmq_and_queues.sql"
+```
+
+### Resultado obtenido
+
+```text
+Password for user postgres:
+
+DO
+```
+
+## Verificación ejecutada: `003_verify_pgmq_queues.sql`
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge" `
+  -v ON_ERROR_STOP=1 `
+  -f "database/verification/003_verify_pgmq_queues.sql"
+```
+
+## Evidencia principal
+
+* El schema `pgmq` existe en DEV.
+* La función `pgmq.create(queue_name text)` existe.
+* Las funciones principales `pgmq.send`, `pgmq.read`, `pgmq.archive`, `pgmq.delete`, `pgmq.pop`, `pgmq.metrics` y `pgmq.list_queues` existen.
+* Se verificaron 76 funciones instaladas dentro del schema `pgmq`.
+* La cola oficial `sifen_jobs` fue creada correctamente.
+* La cola oficial `sifen_dlq` fue creada correctamente.
+* Las tablas internas `pgmq.q_sifen_jobs` y `pgmq.q_sifen_dlq` existen.
+* `pgmq.list_queues()` lista ambas colas oficiales.
+* No se crearon colas oficiales ni tablas asociadas en el schema `public`.
+
+## Resultado resumido de verificación
+
+### Schema PGMQ
+
+```text
+schema_name
+-----------
+pgmq
+(1 row)
+```
+
+### Funciones principales
+
+```text
+Funciones principales verificadas: 15 rows
+Total funciones PGMQ instaladas: 76
+```
+
+### Colas oficiales
+
+```text
+schemaname | tablename
+-----------+--------------
+pgmq       | q_sifen_dlq
+pgmq       | q_sifen_jobs
+(2 rows)
+```
+
+### Verificación por `to_regclass`
+
+```text
+objeto            | existe
+------------------+--------
+pgmq.q_sifen_dlq  | t
+pgmq.q_sifen_jobs | t
+(2 rows)
+```
+
+### Verificación con `pgmq.list_queues()`
+
+```text
+queue_name | is_partitioned | is_unlogged | created_at
+-----------+----------------+-------------+-------------------------------
+sifen_dlq  | f              | f           | 2026-06-02 08:55:57.505778-06
+sifen_jobs | f              | f           | 2026-06-02 08:55:57.505778-06
+(2 rows)
+```
+
+### Ausencia de colas oficiales en `public`
+
+```text
+schemaname | tablename
+-----------+----------
+(0 rows)
+```
+
+## Objetos creados o verificados
+
+| Objeto                         | Tipo                  | Estado              |
+| ------------------------------ | --------------------- | ------------------- |
+| `pgmq`                         | Schema                | Verificado          |
+| `pgmq.create(queue_name text)` | Función               | Verificada          |
+| `pgmq.q_sifen_jobs`            | Tabla interna de cola | Creada y verificada |
+| `pgmq.q_sifen_dlq`             | Tabla interna de cola | Creada y verificada |
+| `sifen_jobs`                   | Cola PGMQ oficial     | Creada y verificada |
+| `sifen_dlq`                    | Cola PGMQ oficial     | Creada y verificada |
+
+## Hallazgos
+
+```text
+Sin hallazgos técnicos pendientes para DEV.
+```
+
+## Observación técnica
+
+PGMQ fue instalado en modo SQL-only en DEV, por lo que no aparece como extensión instalada mediante `pg_available_extensions`.
+
+La evidencia válida para esta fase no es `CREATE EXTENSION pgmq`, sino la existencia del schema `pgmq`, sus funciones principales y las colas oficiales creadas dentro de PGMQ.
+
+## Criterios de cierre DB-03 DEV
+
+| Criterio                                          | Estado   |
+| ------------------------------------------------- | -------- |
+| PGMQ SQL-only instalado en DEV                    | Cumplido |
+| Instalación documentada como DB-03A               | Cumplido |
+| Migración DB-03 ejecutada con `ON_ERROR_STOP=1`   | Cumplido |
+| Schema `pgmq` verificado                          | Cumplido |
+| Función `pgmq.create(queue_name text)` verificada | Cumplido |
+| Cola `sifen_jobs` creada                          | Cumplido |
+| Cola `sifen_dlq` creada                           | Cumplido |
+| Tabla `pgmq.q_sifen_jobs` verificada              | Cumplido |
+| Tabla `pgmq.q_sifen_dlq` verificada               | Cumplido |
+| `pgmq.list_queues()` lista ambas colas oficiales  | Cumplido |
+| No existen colas oficiales en `public`            | Cumplido |
+| Verificación SQL ejecutada                        | Cumplido |
+| Evidencia documentada                             | Cumplido |
+| Sin secretos versionados                          | Cumplido |
+
+## Estado de cierre DB-03 DEV
 
 ```text
 Aprobado.
