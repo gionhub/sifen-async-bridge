@@ -5,8 +5,8 @@
 | Campo                               | Valor                  |
 | ----------------------------------- | ---------------------- |
 | Proyecto                            | `sifen-async-bridge`   |
-| Fase actual cerrada                 | DB-03                  |
-| Versión documental de base de datos | `0.3.0-db03`           |
+| Fase actual cerrada                 | DB-04                  |
+| Versión documental de base de datos | `0.4.0-db04`           |
 | Estado                              | Aprobado en DEV y TEST |
 | Motor objetivo                      | PostgreSQL 18.3        |
 | Componente de colas                 | PGMQ SQL-only          |
@@ -20,30 +20,38 @@
 
 ## Historial de versión
 
-| Versión      | Fase  | Fecha      | Descripción                                                                                                      | Estado                 |
-| ------------ | ----- | ---------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `0.0.0-db00` | DB-00 | 01/06/2026 | Preparación documental, estructura `database/` y bootstrap de bases locales.                                     | Aprobado en DEV y TEST |
-| `0.1.0-db01` | DB-01 | 01/06/2026 | Creación del schema oficial `sifen` y tabla principal `sifen.facturas`.                                          | Aprobado en DEV y TEST |
-| `0.2.0-db02` | DB-02 | 01/06/2026 | Creación de la tabla histórica `sifen.factura_eventos` con PK, FK, estados, procesos oficiales y trazabilidad.   | Aprobado en DEV y TEST |
-| `0.3.0-db03` | DB-03 | 02/06/2026 | Instalación de PGMQ en modo SQL-only y creación de las colas oficiales `sifen_jobs` y `sifen_dlq` en DEV y TEST. | Aprobado en DEV y TEST |
+| Versión      | Fase  | Fecha      | Descripción                                                                                                                         | Estado                 |
+| ------------ | ----- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `0.0.0-db00` | DB-00 | 01/06/2026 | Preparación documental, estructura `database/` y bootstrap de bases locales.                                                        | Aprobado en DEV y TEST |
+| `0.1.0-db01` | DB-01 | 01/06/2026 | Creación del schema oficial `sifen` y tabla principal `sifen.facturas`.                                                             | Aprobado en DEV y TEST |
+| `0.2.0-db02` | DB-02 | 01/06/2026 | Creación de la tabla histórica `sifen.factura_eventos` con PK, FK, estados, procesos oficiales y trazabilidad.                      | Aprobado en DEV y TEST |
+| `0.3.0-db03` | DB-03 | 02/06/2026 | Instalación de PGMQ en modo SQL-only y creación de las colas oficiales `sifen_jobs` y `sifen_dlq` en DEV y TEST.                    | Aprobado en DEV y TEST |
+| `0.4.0-db04` | DB-04 | 02/06/2026 | Creación de índices técnicos y de consulta sobre `sifen.facturas` y `sifen.factura_eventos` en DEV y TEST.                          | Aprobado en DEV y TEST |
 
 ---
 
 ## Objetos PostgreSQL vigentes
 
-| Objeto                        | Tipo                  | Fase  | Estado              |
-| ----------------------------- | --------------------- | ----- | ------------------- |
-| `sifen`                       | Schema                | DB-01 | Creado y verificado |
-| `sifen.facturas`              | Tabla                 | DB-01 | Creada y verificada |
-| `sifen.factura_eventos`       | Tabla                 | DB-02 | Creada y verificada |
-| `pgmq`                        | Schema SQL-only       | DB-03 | Creado y verificado |
-| `pgmq.q_sifen_jobs`           | Tabla interna de cola | DB-03 | Creada y verificada |
-| `pgmq.q_sifen_dlq`            | Tabla interna de cola | DB-03 | Creada y verificada |
-| `sifen_jobs`                  | Cola PGMQ oficial     | DB-03 | Creada y verificada |
-| `sifen_dlq`                   | Cola PGMQ oficial     | DB-03 | Creada y verificada |
-| `pk_facturas`                 | Primary Key           | DB-01 | Verificada          |
-| `pk_factura_eventos`          | Primary Key           | DB-02 | Verificada          |
-| `fk_factura_eventos_facturas` | Foreign Key           | DB-02 | Verificada          |
+| Objeto                                                | Tipo                  | Fase  | Estado              |
+| ----------------------------------------------------- | --------------------- | ----- | ------------------- |
+| `sifen`                                               | Schema                | DB-01 | Creado y verificado |
+| `sifen.facturas`                                      | Tabla                 | DB-01 | Creada y verificada |
+| `sifen.factura_eventos`                               | Tabla                 | DB-02 | Creada y verificada |
+| `pgmq`                                                | Schema SQL-only       | DB-03 | Creado y verificado |
+| `pgmq.q_sifen_jobs`                                   | Tabla interna de cola | DB-03 | Creada y verificada |
+| `pgmq.q_sifen_dlq`                                    | Tabla interna de cola | DB-03 | Creada y verificada |
+| `sifen_jobs`                                          | Cola PGMQ oficial     | DB-03 | Creada y verificada |
+| `sifen_dlq`                                           | Cola PGMQ oficial     | DB-03 | Creada y verificada |
+| `pk_facturas`                                         | Primary Key           | DB-01 | Verificada          |
+| `pk_factura_eventos`                                  | Primary Key           | DB-02 | Verificada          |
+| `fk_factura_eventos_facturas`                         | Foreign Key           | DB-02 | Verificada          |
+| `idx_facturas_estado_created_at`                      | Índice técnico        | DB-04 | Creado y verificado |
+| `idx_facturas_fecha_emision`                          | Índice técnico        | DB-04 | Creado y verificado |
+| `idx_facturas_numero_factura`                         | Índice técnico        | DB-04 | Creado y verificado |
+| `idx_factura_eventos_id_factura_created_at`           | Índice técnico        | DB-04 | Creado y verificado |
+| `idx_factura_eventos_trace_id_not_null`               | Índice técnico parcial| DB-04 | Creado y verificado |
+| `idx_factura_eventos_proceso_origen_created_at`       | Índice técnico        | DB-04 | Creado y verificado |
+| `idx_factura_eventos_estado_nuevo_created_at`         | Índice técnico        | DB-04 | Creado y verificado |
 
 ---
 
@@ -82,12 +90,13 @@
 
 ## Evidencia resumida
 
-| Fase  | Evidencia                                                                                                                |
-| ----- | ------------------------------------------------------------------------------------------------------------------------ |
-| DB-00 | Bases `sifen-async-bridge` y `sifen-async-bridge-test` creadas y verificadas.                                            |
-| DB-01 | Schema `sifen`, tabla `sifen.facturas`, 13 columnas y 17 constraints verificadas en DEV y TEST.                          |
-| DB-02 | Tabla `sifen.factura_eventos`, 24 columnas totales del schema y 30 constraints verificadas en DEV y TEST.                |
-| DB-03 | PGMQ SQL-only instalado, 76 funciones verificadas, colas `sifen_jobs` y `sifen_dlq` creadas y verificadas en DEV y TEST. |
+| Fase  | Evidencia                                                                                                                                                                    |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DB-00 | Bases `sifen-async-bridge` y `sifen-async-bridge-test` creadas y verificadas.                                                                                                |
+| DB-01 | Schema `sifen`, tabla `sifen.facturas`, 13 columnas y 17 constraints verificadas en DEV y TEST.                                                                              |
+| DB-02 | Tabla `sifen.factura_eventos`, 24 columnas totales del schema y 30 constraints verificadas en DEV y TEST.                                                                    |
+| DB-03 | PGMQ SQL-only instalado, 76 funciones verificadas, colas `sifen_jobs` y `sifen_dlq` creadas y verificadas en DEV y TEST.                                                     |
+| DB-04 | Siete índices técnicos y de consulta creados y verificados en DEV y TEST sobre `sifen.facturas` y `sifen.factura_eventos`; conteo `7/7`, sin índices fuera de `sifen`, sin objetos en `public` y sin modificación de objetos `pgmq`. |
 
 ---
 
@@ -102,6 +111,8 @@
 | `database/migrations/003_enable_pgmq_and_queues.sql`                   | Migración DB-03 para creación de colas oficiales PGMQ.          |
 | `database/verification/003_verify_pgmq_queues.sql`                     | Verificación DB-03 de PGMQ SQL-only y colas oficiales.          |
 | `database/status/EVIDENCIA_TECNICA_DB03A_INSTALACION_PGMQ_SQL_ONLY.md` | Evidencia técnica de instalación y validación de PGMQ SQL-only. |
+| `database/migrations/004_create_indexes.sql`                           | Migración DB-04 para creación de índices técnicos y de consulta. |
+| `database/verification/004_verify_indexes.sql`                         | Verificación DB-04 de existencia, conteo, schema y ubicación de índices. |
 
 ---
 
@@ -132,11 +143,38 @@ La evidencia válida de DB-03 se basa en:
 
 ---
 
+## Nota técnica sobre DB-04
+
+La Fase DB-04 incorporó únicamente índices técnicos y de consulta sobre tablas propias del dominio `sifen`.
+
+No se crearon índices sobre tablas internas de PGMQ, tales como:
+
+```text
+pgmq.q_sifen_jobs
+pgmq.q_sifen_dlq
+```
+
+Tampoco se crearon objetos en el schema `public`, ni se modificaron tablas, columnas, constraints, datos, funciones, procedimientos, triggers, colas o lógica funcional.
+
+Los índices DB-04 vigentes son:
+
+| Índice                                          | Tabla                   | Propósito principal                                      |
+| ----------------------------------------------- | ----------------------- | -------------------------------------------------------- |
+| `idx_facturas_estado_created_at`                | `sifen.facturas`        | Consultas por estado y fecha de creación.                |
+| `idx_facturas_fecha_emision`                    | `sifen.facturas`        | Consultas por rango de fecha de emisión.                 |
+| `idx_facturas_numero_factura`                   | `sifen.facturas`        | Búsqueda por número de factura.                          |
+| `idx_factura_eventos_id_factura_created_at`     | `sifen.factura_eventos` | Historial cronológico de eventos por factura.            |
+| `idx_factura_eventos_trace_id_not_null`         | `sifen.factura_eventos` | Búsqueda por identificador de correlación no nulo.       |
+| `idx_factura_eventos_proceso_origen_created_at` | `sifen.factura_eventos` | Diagnóstico por proceso técnico de origen.               |
+| `idx_factura_eventos_estado_nuevo_created_at`   | `sifen.factura_eventos` | Consulta de eventos por estado resultante y fecha.       |
+
+---
+
 ## Próxima versión esperada
 
-| Versión esperada | Fase  | Alcance                                     |
-| ---------------- | ----- | ------------------------------------------- |
-| `0.4.0-db04`     | DB-04 | Creación de índices técnicos y de consulta. |
+| Versión esperada | Fase  | Alcance                                                                     |
+| ---------------- | ----- | --------------------------------------------------------------------------- |
+| `0.5.0-db05`     | DB-05 | Verificación transaccional de encolado o siguiente alcance definido por el contrato. |
 
 ---
 

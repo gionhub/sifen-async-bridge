@@ -630,3 +630,133 @@ La evidencia válida para esta fase no es `CREATE EXTENSION pgmq`, sino la exist
 ```text
 Aprobado.
 ```
+
+---
+
+## DB-04 — Creación de índices técnicos y de consulta
+
+**Fecha de ejecución:** 02/06/2026
+**Entorno:** DEV
+**Base de datos:** `sifen-async-bridge`
+**Fase:** DB-04
+**Estado:** Aprobado
+**Commit base:** `912a279 feat(db-fase-03): habilitar pgmq y colas oficiales`
+
+### Objetivo de la fase
+
+Implementar los índices técnicos y de consulta aprobados para la Fase DB-04 sobre las tablas del dominio `sifen`:
+
+* `sifen.facturas`
+* `sifen.factura_eventos`
+
+La fase se limitó exclusivamente a la creación y verificación de índices, sin modificar tablas, columnas, constraints, datos, funciones, colas PGMQ ni lógica funcional.
+
+### Archivo de migración ejecutado
+
+```text
+database/migrations/004_create_indexes.sql
+```
+
+### Comando ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge" `
+  -v ON_ERROR_STOP=1 `
+  -f "database/migrations/004_create_indexes.sql"
+```
+
+### Resultado de migración
+
+La migración fue ejecutada correctamente en DEV.
+
+Resultado resumido:
+
+```text
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+```
+
+### Índices creados
+
+Sobre `sifen.facturas`:
+
+* `idx_facturas_estado_created_at`
+* `idx_facturas_fecha_emision`
+* `idx_facturas_numero_factura`
+
+Sobre `sifen.factura_eventos`:
+
+* `idx_factura_eventos_id_factura_created_at`
+* `idx_factura_eventos_trace_id_not_null`
+* `idx_factura_eventos_proceso_origen_created_at`
+* `idx_factura_eventos_estado_nuevo_created_at`
+
+### Archivo de verificación ejecutado
+
+```text
+database/verification/004_verify_indexes.sql
+```
+
+### Comando de verificación ejecutado
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" `
+  -h localhost `
+  -p 5432 `
+  -U postgres `
+  -d "sifen-async-bridge" `
+  -v ON_ERROR_STOP=1 `
+  -f "database/verification/004_verify_indexes.sql"
+```
+
+### Resultado de verificación
+
+La verificación fue ejecutada correctamente en DEV.
+
+Resultado resumido:
+
+```text
+Todos los índices esperados aparecen en estado OK.
+indices_encontrados = 7
+indices_esperados = 7
+No existen índices DB-04 fuera del schema sifen.
+Los bloques DO de validación finalizaron sin excepción.
+```
+
+### Hallazgos
+
+No se identificaron hallazgos técnicos negativos durante la ejecución en DEV.
+
+No se crearon índices sobre objetos internos de `pgmq`.
+
+No se crearon objetos en `public`.
+
+No se modificaron tablas, columnas, constraints ni datos.
+
+### Criterios de cierre DEV
+
+| Criterio                                     | Estado   |
+| -------------------------------------------- | -------- |
+| Script `004_create_indexes.sql` creado       | Cumplido |
+| Migración ejecutada con `ON_ERROR_STOP=1`    | Cumplido |
+| Siete índices creados en schema `sifen`      | Cumplido |
+| Script `004_verify_indexes.sql` creado       | Cumplido |
+| Verificación ejecutada con `ON_ERROR_STOP=1` | Cumplido |
+| Conteo de índices encontrados igual a 7      | Cumplido |
+| No existen índices DB-04 fuera de `sifen`    | Cumplido |
+| No se tocaron objetos internos de `pgmq`     | Cumplido |
+| No se crearon objetos en `public`            | Cumplido |
+| No se modificaron estructuras ni datos       | Cumplido |
+
+### Estado final DEV
+
+La Fase DB-04 queda aprobada en entorno DEV.
