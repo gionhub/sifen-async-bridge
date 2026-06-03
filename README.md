@@ -19,8 +19,8 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación                                                                 |
 | ------------------------ | --------------------------------- | --------------------------------------------------------------------------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust.                          |
-| Backend Rust             | Implementado hasta Backend-01     | Configuración, `PgPool`, `/health` y `/ready` incorporados progresivamente. |
-| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-01.                                    |
+| Backend Rust             | Implementado hasta Backend-02     | Configuración, `PgPool`, `/health`, `/ready`, dominio y máquina de estados incorporados progresivamente. |
+| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-02.                                    |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `fmt`, `clippy` y `test`.               |
 
 ---
@@ -155,9 +155,9 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consumirá el contrato PostgreSQL existente.
 
-Hasta Backend-01, el backend incorpora la estructura base del proyecto, la carga segura de configuración, el estado compartido de aplicación, la creación del `PgPool`, el endpoint `GET /health` y el endpoint `GET /ready` con validación read-only del contrato DB-06.
+Hasta Backend-02, el backend incorpora la estructura base del proyecto, la carga segura de configuración, el estado compartido de aplicación, la creación del `PgPool`, el endpoint `GET /health`, el endpoint `GET /ready` con validación read-only del contrato DB-06 y la capa inicial de dominio con su máquina de estados.
 
-Durante Backend-00 y Backend-01 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01 y Backend-02 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
 
 ---
 
@@ -341,25 +341,125 @@ Backend-01:
 
 ---
 
-## 8. Reglas de integración entre BD y Backend
+## 8. Backend Fase 02 — Dominio y máquina de estados
+
+### 8.1. Alcance implementado
+
+La Fase Backend-02 incorpora la capa inicial de dominio del backend Rust, enfocada en representar reglas internas del flujo de facturación simulada tipo SIFEN sin modificar el contrato PostgreSQL ya aprobado.
+
+El alcance de esta fase incluye:
+
+- incorporación de archivos de dominio dentro de `src/domain/`;
+- definición de estructuras, tipos y reglas internas del dominio;
+- incorporación de una máquina de estados para controlar transiciones válidas;
+- conexión del módulo `domain` dentro de la estructura Rust del proyecto;
+- ajuste de dependencias necesarias para serialización, fechas, UUID, decimales y compatibilidad SQLx;
+- pruebas unitarias o de dominio ejecutables mediante `cargo test --all-targets`.
+
+### 8.2. Ajuste de dependencias en `Cargo.toml`
+
+Verificar que existan estas dependencias o equivalentes compatibles:
+
+```toml
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+rust_decimal = { version = "1", features = ["serde"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "chrono", "uuid", "rust_decimal", "macros"] }
+
+[dev-dependencies]
+serde_json = "1"
+```
+
+Si `sqlx` ya existe en el proyecto, no se debe duplicar la dependencia. Solo se deben agregar las features faltantes:
+
+```text
+chrono
+uuid
+rust_decimal
+macros
+```
+
+### 8.3. Conexión del módulo de dominio
+
+Si `src/main.rs` todavía no declara el módulo de dominio, agregar:
+
+```rust
+mod domain;
+```
+
+Si el proyecto ya utiliza `src/lib.rs`, declarar allí:
+
+```rust
+pub mod domain;
+```
+
+No se deben agregar ambas declaraciones si la estructura actual del proyecto no lo requiere.
+
+### 8.4. Reglas preservadas durante Backend-02
+
+Durante esta fase se mantienen las siguientes reglas:
+
+- no modificar `database/migrations/`;
+- no modificar `database/status/`;
+- no modificar `database/verification/`;
+- no modificar `database/VERSION.md`;
+- no modificar `database/MIGRATION_RULES.md`;
+- no crear objetos nuevos en PostgreSQL;
+- no alterar el contrato DB-06;
+- no consumir, borrar, archivar, crear ni enviar mensajes PGMQ;
+- no implementar todavía worker asíncrono;
+- no incorporar firma digital real ni integración externa SIFEN real.
+
+### 8.5. Validaciones de cierre
+
+Ejecutar desde la raíz del repositorio:
+
+```powershell
+cargo check
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+### 8.6. Estado esperado
+
+```text
+Backend-02:
+- src/domain/ incorporado al backend Rust;
+- máquina de estados de dominio implementada;
+- dependencias de dominio verificadas en Cargo.toml;
+- módulo domain conectado de acuerdo con la estructura real del proyecto;
+- contrato PostgreSQL DB-06 preservado sin modificaciones;
+- cargo check OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+---
+
+## 9. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00 y Backend-01.
-- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-01.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01 y Backend-02.
+- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-02.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
 - El endpoint `GET /ready` debe limitarse a validar de forma read-only el contrato mínimo aprobado en DB-06.
-- Backend-01 no debe consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
+- Backend-01 y Backend-02 no deben consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
 - Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
+- La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 9. Configuración de entorno
+## 10. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
-Ejemplo de variables esperadas para Backend-01:
+Ejemplo de variables esperadas desde Backend-01:
 
 ```env
 APP_NAME=sifen-async-bridge
@@ -377,11 +477,11 @@ RUST_LOG=info
 
 ---
 
-## 10. Validaciones de cierre del backend
+## 11. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 10.1. Validaciones generales
+### 11.1. Validaciones generales
 
 ```powershell
 cargo check
@@ -390,7 +490,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 10.2. Evidencia esperada de Backend-00
+### 11.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -404,7 +504,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 10.3. Evidencia esperada de Backend-01
+### 11.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -420,7 +520,23 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 10.4. Validación real contra DB-06 en TEST
+### 11.4. Evidencia esperada de Backend-02
+
+```text
+Backend-02:
+- src/domain/ incorporado;
+- máquina de estados de dominio implementada;
+- dependencias serde, chrono, uuid, rust_decimal y features SQLx verificadas;
+- módulo domain conectado sin duplicar declaraciones innecesarias;
+- carpeta database/ preservada sin modificaciones;
+- contrato PostgreSQL DB-06 intacto;
+- cargo check OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+### 11.5. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -436,7 +552,7 @@ cargo test --all-targets
 
 ---
 
-## 11. Estado por fases
+## 12. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción                                              |
 | ---------- | ------------- | --------------------------- | -------------------------------------------------------- |
@@ -448,15 +564,16 @@ cargo test --all-targets
 | DB-05      | Base de datos | Cerrada                     | Validación de encolado transaccional.                    |
 | DB-06      | Base de datos | Cerrada y aprobada          | Evidencia final y cierre del contrato PostgreSQL.        |
 | Backend-00 | Backend Rust  | Implementada                | Git y estructura base Rust.                              |
-| Backend-01 | Backend Rust  | Lista para validación local | Configuración, PostgreSQL, `GET /health` y `GET /ready`. |
+| Backend-01 | Backend Rust  | Implementada                | Configuración, PostgreSQL, `GET /health` y `GET /ready`. |
+| Backend-02 | Backend Rust  | Implementada                | Dominio y máquina de estados inicial.                    |
 
 ---
 
-## 12. Próxima fase prevista del backend
+## 13. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-La próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mantener las reglas de aislamiento documental y técnico ya aplicadas:
+Después de Backend-02, la próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mantener las reglas de aislamiento documental y técnico ya aplicadas:
 
 - no modificar `database/migrations/` sin aprobación explícita;
 - no alterar el contrato DB-06 desde el backend;
@@ -465,7 +582,7 @@ La próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mant
 
 ---
 
-## 13. Criterios de seguridad del repositorio
+## 14. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -475,12 +592,14 @@ La próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mant
 
 ---
 
-## 14. Estado actual resumido
+## 15. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
 La Fase Backend-00 estableció la estructura base del backend sin tocar la base de datos.
 
 La Fase Backend-01 incorpora la configuración de entorno, el `PgPool`, el endpoint `GET /health` sin dependencia de PostgreSQL y el endpoint `GET /ready` con validación read-only del contrato DB-06.
+
+La Fase Backend-02 incorpora la capa inicial de dominio y la máquina de estados, manteniendo intacto el contrato PostgreSQL aprobado.
 
 El proyecto queda preparado para continuar con la siguiente fase del backend mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado.
