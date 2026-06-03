@@ -1,3 +1,28 @@
-//! Respuestas HTTP estandarizadas.
-//!
-//! Backend-00 no implementa todavía contratos de respuesta funcionales.
+use serde::Serialize;
+use uuid::Uuid;
+
+#[derive(Debug, Serialize)]
+pub struct ApiResponse<T>
+where
+    T: Serialize,
+{
+    pub data: T,
+    #[serde(rename = "traceId")]
+    pub trace_id: String,
+}
+
+impl<T> ApiResponse<T>
+where
+    T: Serialize,
+{
+    pub fn new(data: T) -> Self {
+        Self {
+            data,
+            trace_id: new_trace_id(),
+        }
+    }
+}
+
+pub fn new_trace_id() -> String {
+    Uuid::new_v4().to_string()
+}

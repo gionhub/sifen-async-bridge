@@ -1,32 +1,29 @@
-mod api;
-mod app;
-mod application;
-mod config;
-mod domain;
-mod error;
-mod infrastructure;
-mod response;
-mod worker;
+use std::net::SocketAddr;
 
-fn main() {
-    dotenvy::dotenv().ok();
+use sifen_async_bridge::{
+    app::{build_router, AppState},
+    config::AppConfig,
+    infrastructure::db::pool::create_pg_pool,
+};
+use tracing::info;
+use tracing_subscriber::EnvFilter;
 
-    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = AppConfig::from_env()?;
 
-    tracing_subscriber::fmt().with_env_filter(env_filter).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new(config.rust_log.clone()))
+        .init();
 
-    tracing::info!(
-        app = env!("CARGO_PKG_NAME"),
-        version = env!("CARGO_PKG_VERSION"),
-        "Backend-00 base Rust inicializada"
-    );
-}
+    let pool = create_pg_pool(&config).await?;
+    let bind_address: SocketAddr = format!("{}:{}", config.app_host, config.app_port).parse()?;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn package_name_is_sifen_async_bridge() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "sifen-async-bridge");
-    }
+    let app = build_router(AppState::new(pool, config));
+    let listener = tokio::net::TcpListener::bind(bind_address).await?;
+
+    info!(%bind_address, "Servidor HTTP iniciado");
+    axum::serve(listener, app).await?;
+
+    Ok(())
 }

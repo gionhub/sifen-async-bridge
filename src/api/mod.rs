@@ -1,5 +1,3 @@
-//! Capa de API HTTP.
-//!
-//! Backend-00 no expone rutas funcionales.
-
+pub mod dto;
+pub mod handlers;
 pub mod routes;

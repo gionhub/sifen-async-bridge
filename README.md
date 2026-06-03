@@ -2,7 +2,7 @@
 
 Proyecto `sifen-async-bridge` para construir un puente asíncrono de integración orientado a facturación electrónica simulada tipo SIFEN, con contrato PostgreSQL cerrado y backend Rust en implementación progresiva.
 
-El proyecto se desarrolla por fases controladas. La base de datos ya fue cerrada documental y técnicamente hasta DB-06, y el backend Rust inicia su construcción consumiendo ese contrato existente sin modificarlo.
+El proyecto se desarrolla por fases controladas. La base de datos ya fue cerrada documental y técnicamente hasta DB-06, y el backend Rust avanza consumiendo ese contrato existente sin modificarlo.
 
 ---
 
@@ -16,12 +16,12 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 
 ## 2. Estado general del proyecto
 
-| Componente               | Estado                            | Observación                                                   |
-| ------------------------ | --------------------------------- | ------------------------------------------------------------- |
-| Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust.            |
-| Backend Rust             | Iniciado en Backend-00            | Estructura base creada, sin conexión todavía a PostgreSQL.    |
-| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-00.                      |
-| Validaciones backend     | Pendientes de ejecución local     | Deben ejecutarse con `cargo check`, `fmt`, `clippy` y `test`. |
+| Componente               | Estado                            | Observación                                                                 |
+| ------------------------ | --------------------------------- | --------------------------------------------------------------------------- |
+| Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust.                          |
+| Backend Rust             | Implementado hasta Backend-01     | Configuración, `PgPool`, `/health` y `/ready` incorporados progresivamente. |
+| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-01.                                    |
+| Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `fmt`, `clippy` y `test`.               |
 
 ---
 
@@ -30,7 +30,7 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Capa                       | Tecnología   |
 | -------------------------- | ------------ |
 | Lenguaje backend           | Rust         |
-| Framework HTTP previsto    | Axum         |
+| Framework HTTP             | Axum         |
 | Runtime asíncrono          | Tokio        |
 | Acceso a datos             | SQLx         |
 | Base de datos              | PostgreSQL   |
@@ -155,7 +155,9 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consumirá el contrato PostgreSQL existente.
 
-Durante Backend-00 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
+Hasta Backend-01, el backend incorpora la estructura base del proyecto, la carga segura de configuración, el estado compartido de aplicación, la creación del `PgPool`, el endpoint `GET /health` y el endpoint `GET /ready` con validación read-only del contrato DB-06.
+
+Durante Backend-00 y Backend-01 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
 
 ---
 
@@ -190,7 +192,7 @@ sifen-async-bridge/
 ├── .gitignore
 ├── README.md
 ├── assets/
-│   └── .gitkeep
+│   └── rust_repo.png
 ├── certs/
 │   └── .gitkeep
 ├── database/
@@ -231,39 +233,81 @@ sifen-async-bridge/
 
 ---
 
-## 7. Reglas de integración entre BD y Backend
+## 7. Backend Fase 01 — Configuración, PostgreSQL, `/health` y `/ready`
 
-- El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00.
-- No se deben modificar migraciones, scripts de verificación ni evidencias de cierre de DB-06 como parte de Backend-00.
-- El backend debe preparar su estructura Rust sin introducir dependencias funcionales todavía contra PostgreSQL.
-- Las futuras consultas SQLx deberán respetar nombres calificados por schema, por ejemplo `sifen.facturas`.
-- Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
+### 7.1. Alcance implementado
 
----
+La Fase Backend-01 incorpora la primera capa ejecutable del backend Rust:
 
-## 8. Configuración de entorno
+- carga y validación de variables de entorno mediante `AppConfig`;
+- estado compartido `AppState` con `PgPool` y configuración;
+- creación de pool PostgreSQL con SQLx;
+- endpoint `GET /health` sin consulta a PostgreSQL ni PGMQ;
+- endpoint `GET /ready` con validación read-only del contrato DB-06;
+- pruebas de configuración, health, readiness y contrato PostgreSQL activable.
 
-El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
+### 7.2. Reglas preservadas
 
-Ejemplo de variables esperadas para fases posteriores:
+Durante esta fase no se modifican archivos de:
+
+- `database/migrations/`;
+- `database/status/`;
+- `database/verification/`;
+- `database/VERSION.md`;
+- `database/MIGRATION_RULES.md`.
+
+El endpoint `GET /ready` valida únicamente la disponibilidad mínima del contrato aprobado:
+
+- `sifen.facturas`;
+- `sifen.factura_eventos`;
+- `pgmq.q_sifen_jobs`;
+- `pgmq.q_sifen_dlq`;
+- colas oficiales `sifen_jobs` y `sifen_dlq` mediante `pgmq.list_queues()`.
+
+No se ejecutan operaciones de consumo o modificación de mensajes PGMQ como:
+
+- `pgmq.read`;
+- `pgmq.pop`;
+- `pgmq.delete`;
+- `pgmq.archive`;
+- `pgmq.send`;
+- `pgmq.create`.
+
+### 7.3. Variables principales
+
+El archivo `.env.example` debe mantenerse como plantilla segura, sin credenciales reales.
+
+Ejemplo de configuración local:
 
 ```env
-APP_ENV=development
+APP_NAME=sifen-async-bridge
+APP_ENV=local
 APP_HOST=127.0.0.1
-APP_PORT=3000
+APP_PORT=8080
+RUST_LOG=info
 DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge
 TEST_DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge-test
-RUST_LOG=info
+SIFEN_QUEUE_NAME=sifen_jobs
+SIFEN_DLQ_NAME=sifen_dlq
 ```
 
-> Los valores anteriores son referencias de estructura. No deben usarse contraseñas reales dentro del repositorio.
+> Los valores de usuario y contraseña son referencias de estructura. Cada ambiente debe definir sus credenciales reales únicamente en archivos locales no versionados.
 
----
+### 7.4. Ejecutar servidor
 
-## 9. Validaciones de cierre de Backend-00
+```powershell
+copy .env.example .env
+cargo run
+```
 
-Ejecutar en PowerShell desde la raíz del repositorio:
+### 7.5. Probar endpoints
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/health
+curl.exe -i http://127.0.0.1:8080/ready
+```
+
+### 7.6. Validaciones de cierre
 
 ```powershell
 cargo check
@@ -272,7 +316,81 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### Evidencia esperada
+### 7.7. Validación real contra DB-06 en TEST
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:TEST_DATABASE_URL="postgres://usuario:password@localhost:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+cargo test --all-targets
+```
+
+### 7.8. Estado esperado
+
+```text
+Backend-01:
+- configuración de entorno implementada;
+- AppConfig valida variables mínimas;
+- AppState comparte configuración y PgPool;
+- /health responde sin consultar PostgreSQL;
+- /ready valida read-only el contrato DB-06;
+- contrato PostgreSQL preservado sin modificaciones;
+- listo para validación local.
+```
+
+---
+
+## 8. Reglas de integración entre BD y Backend
+
+- El backend consume el contrato PostgreSQL aprobado; no lo redefine.
+- La carpeta `database/` se preserva durante Backend-00 y Backend-01.
+- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-01.
+- El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
+- El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
+- El endpoint `GET /ready` debe limitarse a validar de forma read-only el contrato mínimo aprobado en DB-06.
+- Backend-01 no debe consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
+- Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
+- Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
+
+---
+
+## 9. Configuración de entorno
+
+El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
+
+Ejemplo de variables esperadas para Backend-01:
+
+```env
+APP_NAME=sifen-async-bridge
+APP_ENV=local
+APP_HOST=127.0.0.1
+APP_PORT=8080
+DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge
+TEST_DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge-test
+SIFEN_QUEUE_NAME=sifen_jobs
+SIFEN_DLQ_NAME=sifen_dlq
+RUST_LOG=info
+```
+
+> Los valores anteriores son referencias de estructura. No deben usarse contraseñas reales dentro del repositorio.
+
+---
+
+## 10. Validaciones de cierre del backend
+
+Ejecutar en PowerShell desde la raíz del repositorio.
+
+### 10.1. Validaciones generales
+
+```powershell
+cargo check
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+### 10.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -286,34 +404,68 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
+### 10.3. Evidencia esperada de Backend-01
+
+```text
+Backend-01:
+- AppConfig carga y valida configuración mínima;
+- AppState integra configuración y PgPool;
+- /health responde sin consultar PostgreSQL;
+- /ready valida read-only objetos mínimos del contrato DB-06;
+- no se modifican migraciones, status, verification, VERSION.md ni MIGRATION_RULES.md;
+- no se consumen ni modifican mensajes PGMQ;
+- cargo check OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+### 10.4. Validación real contra DB-06 en TEST
+
+Para activar las pruebas reales contra la base TEST aprobada:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:TEST_DATABASE_URL="postgres://usuario:password@localhost:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+cargo test --all-targets
+```
+
+> Esta validación debe ejecutarse únicamente en un ambiente local o de prueba preparado para verificar el contrato DB-06.
+
 ---
 
-## 10. Estado por fases
+## 11. Estado por fases
 
-| Fase       | Componente    | Estado              | Descripción                                       |
-| ---------- | ------------- | ------------------- | ------------------------------------------------- |
-| DB-00      | Base de datos | Cerrada             | Bootstrap y estructura documental inicial.        |
-| DB-01      | Base de datos | Cerrada             | Contrato inicial del schema y objetos base.       |
-| DB-02      | Base de datos | Cerrada             | Historial de eventos de factura.                  |
-| DB-03      | Base de datos | Cerrada             | PGMQ SQL-only y colas oficiales.                  |
-| DB-04      | Base de datos | Cerrada             | Índices técnicos y de consulta.                   |
-| DB-05      | Base de datos | Cerrada             | Validación de encolado transaccional.             |
-| DB-06      | Base de datos | Cerrada y aprobada  | Evidencia final y cierre del contrato PostgreSQL. |
-| Backend-00 | Backend Rust  | En validación local | Git y estructura base Rust.                       |
-
----
-
-## 11. Próxima fase prevista del backend
-
-Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado:
-
-- Backend-01: configuración de entorno y carga segura de variables.
-
-Cada fase deberá cerrarse con validaciones, evidencia y commit independiente.
+| Fase       | Componente    | Estado                      | Descripción                                              |
+| ---------- | ------------- | --------------------------- | -------------------------------------------------------- |
+| DB-00      | Base de datos | Cerrada                     | Bootstrap y estructura documental inicial.               |
+| DB-01      | Base de datos | Cerrada                     | Contrato inicial del schema y objetos base.              |
+| DB-02      | Base de datos | Cerrada                     | Historial de eventos de factura.                         |
+| DB-03      | Base de datos | Cerrada                     | PGMQ SQL-only y colas oficiales.                         |
+| DB-04      | Base de datos | Cerrada                     | Índices técnicos y de consulta.                          |
+| DB-05      | Base de datos | Cerrada                     | Validación de encolado transaccional.                    |
+| DB-06      | Base de datos | Cerrada y aprobada          | Evidencia final y cierre del contrato PostgreSQL.        |
+| Backend-00 | Backend Rust  | Implementada                | Git y estructura base Rust.                              |
+| Backend-01 | Backend Rust  | Lista para validación local | Configuración, PostgreSQL, `GET /health` y `GET /ready`. |
 
 ---
 
-## 12. Criterios de seguridad del repositorio
+## 12. Próxima fase prevista del backend
+
+Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
+
+La próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mantener las reglas de aislamiento documental y técnico ya aplicadas:
+
+- no modificar `database/migrations/` sin aprobación explícita;
+- no alterar el contrato DB-06 desde el backend;
+- no consumir mensajes PGMQ hasta que la fase correspondiente lo indique;
+- cerrar cada fase con validaciones, evidencia y commit independiente.
+
+---
+
+## 13. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -323,8 +475,12 @@ Cada fase deberá cerrarse con validaciones, evidencia y commit independiente.
 
 ---
 
-## 13. Estado actual resumido
+## 14. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
-La Fase Backend-00 establece la estructura base del backend sin tocar la base de datos, dejando preparado el repositorio para continuar con las siguientes fases de implementación.
+La Fase Backend-00 estableció la estructura base del backend sin tocar la base de datos.
+
+La Fase Backend-01 incorpora la configuración de entorno, el `PgPool`, el endpoint `GET /health` sin dependencia de PostgreSQL y el endpoint `GET /ready` con validación read-only del contrato DB-06.
+
+El proyecto queda preparado para continuar con la siguiente fase del backend mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado.
