@@ -1,8 +1,17 @@
-use axum::{http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+use axum::{
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+    Json, Router,
+};
 use serde::Serialize;
 
 use crate::{
-    api::handlers::{health_handler::health_handler, readiness_handler::readiness_handler},
+    api::handlers::{
+        factura_handler::{get_factura, get_factura_eventos, post_factura},
+        health_handler::health_handler,
+        readiness_handler::readiness_handler,
+    },
     app::AppState,
     response::new_trace_id,
 };
@@ -11,6 +20,9 @@ pub fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(health_handler))
         .route("/ready", get(readiness_handler))
+        .route("/facturas", post(post_factura))
+        .route("/facturas/:id_factura", get(get_factura))
+        .route("/facturas/:id_factura/eventos", get(get_factura_eventos))
         .fallback(not_found_handler)
 }
 

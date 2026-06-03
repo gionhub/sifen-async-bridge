@@ -6,16 +6,32 @@ use crate::response::new_trace_id;
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("configuracion invalida")]
+    #[error("configuracion invalida: {0}")]
     ConfigError(String),
+
     #[error("base de datos no disponible")]
     DatabaseUnavailable,
+
     #[error("cola no disponible")]
     QueueUnavailable,
-    #[error("servicio no listo")]
-    ServiceNotReady,
-    #[error("error interno")]
-    Internal,
+
+    #[error("validacion fallida: {0}")]
+    Validation(String),
+
+    #[error("recurso no encontrado: {0}")]
+    NotFound(String),
+
+    #[error("conflicto de estado: {0}")]
+    Conflict(String),
+
+    #[error("servicio no listo: {0}")]
+    ServiceNotReady(String),
+
+    #[error("error de base de datos")]
+    Database(#[from] sqlx::Error),
+
+    #[error("error interno: {0}")]
+    Internal(String),
 }
 
 impl AppError {
@@ -32,11 +48,19 @@ impl AppError {
     }
 
     pub fn service_not_ready() -> Self {
-        Self::ServiceNotReady
+        Self::ServiceNotReady("El servicio aun no esta listo para recibir trafico.".to_string())
+    }
+
+    pub fn service_not_ready_with_message(message: impl Into<String>) -> Self {
+        Self::ServiceNotReady(message.into())
     }
 
     pub fn internal() -> Self {
-        Self::Internal
+        Self::Internal("Error interno controlado.".to_string())
+    }
+
+    pub fn internal_with_message(message: impl Into<String>) -> Self {
+        Self::Internal(message.into())
     }
 
     pub fn code(&self) -> &'static str {
@@ -44,28 +68,44 @@ impl AppError {
             Self::ConfigError(_) => "CONFIG_ERROR",
             Self::DatabaseUnavailable => "DATABASE_UNAVAILABLE",
             Self::QueueUnavailable => "QUEUE_UNAVAILABLE",
-            Self::ServiceNotReady => "SERVICE_NOT_READY",
-            Self::Internal => "INTERNAL_ERROR",
+            Self::Validation(_) => "VALIDATION_ERROR",
+            Self::NotFound(_) => "NOT_FOUND",
+            Self::Conflict(_) => "CONFLICT",
+            Self::ServiceNotReady(_) => "SERVICE_NOT_READY",
+            Self::Database(_) => "DATABASE_ERROR",
+            Self::Internal(_) => "INTERNAL_ERROR",
         }
     }
 
     pub fn status_code(&self) -> StatusCode {
         match self {
             Self::ConfigError(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::DatabaseUnavailable | Self::QueueUnavailable | Self::ServiceNotReady => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
-            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::DatabaseUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::QueueUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::ServiceNotReady(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
-    pub fn public_message(&self) -> &'static str {
+    pub fn public_message(&self) -> String {
         match self {
-            Self::ConfigError(_) => "La configuracion del servicio no es valida.",
-            Self::DatabaseUnavailable => "PostgreSQL no se encuentra disponible.",
-            Self::QueueUnavailable => "Las colas oficiales no se encuentran disponibles.",
-            Self::ServiceNotReady => "El servicio aun no esta listo para recibir trafico.",
-            Self::Internal => "Ocurrio un error interno controlado.",
+            Self::ConfigError(_) => "La configuracion del servicio no es valida.".to_string(),
+            Self::DatabaseUnavailable => "PostgreSQL no se encuentra disponible.".to_string(),
+            Self::QueueUnavailable => {
+                "Las colas oficiales no se encuentran disponibles.".to_string()
+            }
+            Self::Validation(message) => message.clone(),
+            Self::NotFound(message) => message.clone(),
+            Self::Conflict(message) => message.clone(),
+            Self::ServiceNotReady(message) => message.clone(),
+            Self::Database(_) => {
+                "Ocurrio un error controlado al consultar la base de datos.".to_string()
+            }
+            Self::Internal(_) => "Ocurrio un error interno controlado.".to_string(),
         }
     }
 }
@@ -78,7 +118,7 @@ struct ErrorEnvelope {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     code: &'static str,
-    message: &'static str,
+    message: String,
     #[serde(rename = "traceId")]
     trace_id: String,
 }
@@ -86,6 +126,7 @@ struct ErrorBody {
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
         let status = self.status_code();
+
         let body = ErrorEnvelope {
             error: ErrorBody {
                 code: self.code(),
