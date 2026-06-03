@@ -18,13 +18,13 @@ Thumbs.db
 *.backup
 *.dump
 *.sql.gz
-database/backups/*.backup
-database/backups/*.dump
-database/backups/*.sql.gz
+/database/backups/
 
-# Certificados y secretos locales
-certs/*
-!certs/.gitkeep
+# Certificados y secretos locales (Bloquea la carpeta entera y globalmente por seguridad)
+/certs/*
+!/certs/.gitkeep
+
+# Extensiones globales de secretos (¡Cuidado con subcarpetas!)
 *.p12
 *.pfx
 *.key
