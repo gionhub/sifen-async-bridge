@@ -157,7 +157,13 @@ impl FacturaEventoRepository {
         .bind(id_factura)
         .fetch_all(pool)
         .await
-        .map_err(AppError::from)?;
+        .map_err(|err| {
+            tracing::error!(
+                error = ?err,
+                "Error consultando sifen.factura_eventos por id_factura"
+            );
+            AppError::from(err)
+        })?;
 
         Ok(eventos)
     }

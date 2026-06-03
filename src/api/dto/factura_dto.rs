@@ -40,7 +40,6 @@ pub struct FacturaStatusResponse {
     pub monto_total: Decimal,
     pub estado: String,
     pub intentos_envio: i32,
-    pub trace_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

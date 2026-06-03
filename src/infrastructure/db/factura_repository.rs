@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
-use uuid::Uuid;
 
 use crate::api::dto::factura_dto::CreateFacturaRequest;
 use crate::domain::estado_factura::EstadoFactura;
@@ -17,7 +16,6 @@ pub struct FacturaRow {
     pub monto_total: Decimal,
     pub estado: String,
     pub intentos_envio: i32,
-    pub trace_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -31,26 +29,32 @@ impl FacturaRepository {
     ) -> Result<Option<FacturaRow>, AppError> {
         let factura = sqlx::query_as::<_, FacturaRow>(
             r#"
-            SELECT
-                id_factura,
-                numero_factura,
-                ruc_emisor,
-                ruc_receptor,
-                fecha_emision,
-                monto_total,
-                estado,
-                intentos_envio,
-                trace_id,
-                created_at,
-                updated_at
-            FROM sifen.facturas
-            WHERE id_factura = $1
-            "#,
+        SELECT
+            id_factura,
+            numero_factura,
+            ruc_emisor,
+            ruc_receptor,
+            fecha_emision,
+            monto_total,
+            estado,
+            intentos_envio,
+            created_at,
+            updated_at
+        FROM sifen.facturas
+        WHERE id_factura = $1
+        "#,
         )
         .bind(id_factura)
         .fetch_optional(pool)
         .await
-        .map_err(AppError::from)?;
+        .map_err(|err| {
+            tracing::error!(
+                error = ?err,
+                id_factura = id_factura,
+                "Error consultando sifen.facturas por id_factura"
+            );
+            AppError::from(err)
+        })?;
 
         Ok(factura)
     }
@@ -58,41 +62,37 @@ impl FacturaRepository {
     pub async fn insert_recibida(
         tx: &mut Transaction<'_, Postgres>,
         request: &CreateFacturaRequest,
-        trace_id: Uuid,
     ) -> Result<FacturaRow, AppError> {
         let factura = sqlx::query_as::<_, FacturaRow>(
             r#"
-            INSERT INTO sifen.facturas (
-                numero_factura,
-                ruc_emisor,
-                ruc_receptor,
-                fecha_emision,
-                monto_total,
-                estado,
-                intentos_envio,
-                trace_id
-            )
-            VALUES ($1, $2, $3, $4, $5, 'Recibida', 0, $6)
-            RETURNING
-                id_factura,
-                numero_factura,
-                ruc_emisor,
-                ruc_receptor,
-                fecha_emision,
-                monto_total,
-                estado,
-                intentos_envio,
-                trace_id,
-                created_at,
-                updated_at
-            "#,
+        INSERT INTO sifen.facturas (
+            numero_factura,
+            ruc_emisor,
+            ruc_receptor,
+            fecha_emision,
+            monto_total,
+            estado,
+            intentos_envio
+        )
+        VALUES ($1, $2, $3, $4, $5, 'Recibida', 0)
+        RETURNING
+            id_factura,
+            numero_factura,
+            ruc_emisor,
+            ruc_receptor,
+            fecha_emision,
+            monto_total,
+            estado,
+            intentos_envio,
+            created_at,
+            updated_at
+        "#,
         )
         .bind(&request.numero_factura)
         .bind(&request.ruc_emisor)
         .bind(&request.ruc_receptor)
         .bind(request.fecha_emision)
         .bind(request.monto_total)
-        .bind(trace_id)
         .fetch_one(&mut **tx)
         .await
         .map_err(AppError::from)?;

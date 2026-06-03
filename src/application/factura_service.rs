@@ -68,7 +68,6 @@ impl FacturaService {
             monto_total: row.monto_total,
             estado: row.estado,
             intentos_envio: row.intentos_envio,
-            trace_id: row.trace_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
