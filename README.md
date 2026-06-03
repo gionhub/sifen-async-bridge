@@ -19,8 +19,8 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación                                                                 |
 | ------------------------ | --------------------------------- | --------------------------------------------------------------------------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust.                          |
-| Backend Rust             | Implementado hasta Backend-02     | Configuración, `PgPool`, `/health`, `/ready`, dominio y máquina de estados incorporados progresivamente. |
-| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-02.                                    |
+| Backend Rust             | Implementado hasta Backend-03     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas e historial incorporados progresivamente. |
+| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-03.                                    |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `fmt`, `clippy` y `test`.               |
 
 ---
@@ -155,9 +155,11 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consumirá el contrato PostgreSQL existente.
 
-Hasta Backend-02, el backend incorpora la estructura base del proyecto, la carga segura de configuración, el estado compartido de aplicación, la creación del `PgPool`, el endpoint `GET /health`, el endpoint `GET /ready` con validación read-only del contrato DB-06 y la capa inicial de dominio con su máquina de estados.
+Hasta Backend-03, el backend incorpora la estructura base del proyecto, la carga segura de configuración, el estado compartido de aplicación, la creación del `PgPool`, el endpoint `GET /health`, el endpoint `GET /ready` con validación read-only del contrato DB-06, la capa inicial de dominio con su máquina de estados, la API base de consulta de facturas y la consulta de historial de eventos.
 
-Durante Backend-00, Backend-01 y Backend-02 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01, Backend-02 y Backend-03 no se modifica la carpeta `database/`, no se ejecutan migraciones y no se agregan objetos propios en `public`.
+
+En Backend-03, el endpoint `POST /facturas` queda preparado a nivel de DTO, handler y service, pero permanece bloqueado funcionalmente hasta Backend-04 para evitar facturas persistidas sin enqueue transaccional en `pgmq`.
 
 ---
 
@@ -440,22 +442,199 @@ Backend-02:
 
 ---
 
-## 9. Reglas de integración entre BD y Backend
+## 9. Backend Fase 03 — API base de facturas e historial
+
+### 9.1. Alcance implementado
+
+La Fase Backend-03 incorpora la API base de facturas e historial, consumiendo el contrato PostgreSQL aprobado sin modificarlo.
+
+El alcance de esta fase incluye:
+
+- DTOs de facturas en `src/api/dto/factura_dto.rs`;
+- handlers HTTP para facturas en `src/api/handlers/factura_handler.rs`;
+- rutas oficiales:
+  - `POST /facturas`;
+  - `GET /facturas/{id_factura}`;
+  - `GET /facturas/{id_factura}/eventos`;
+- servicio de aplicación `FacturaService`;
+- servicio de transición `FacturaStateService`;
+- repositories SQLx para:
+  - `sifen.facturas`;
+  - `sifen.factura_eventos`;
+- ampliación controlada de `AppError` para validación, conflictos, no encontrados, errores de base de datos y servicio no listo;
+- uso de `validator` para validaciones estructurales del payload;
+- validación manual real de endpoints contra el contrato DB-06.
+
+### 9.2. Reglas críticas preservadas
+
+Durante Backend-03 se preservan las siguientes reglas:
+
+- no modificar `database/migrations/`;
+- no modificar `database/status/`;
+- no modificar `database/verification/`;
+- no modificar `database/VERSION.md`;
+- no modificar `database/MIGRATION_RULES.md`;
+- no crear objetos nuevos en PostgreSQL;
+- no alterar el contrato DB-06;
+- no ejecutar DDL desde Rust;
+- no consumir, borrar, archivar, crear ni enviar mensajes PGMQ;
+- no implementar todavía worker asíncrono;
+- no dejar un flujo asíncrono final sin enqueue;
+- no actualizar estados de factura únicamente por `id_factura`.
+
+### 9.3. Endpoints incorporados
+
+| Endpoint | Estado Backend-03 | Observación |
+| -------- | ----------------- | ----------- |
+| `GET /facturas/{id_factura}` | Implementado | Consulta `sifen.facturas` por identificador. |
+| `GET /facturas/{id_factura}/eventos` | Implementado | Consulta `sifen.factura_eventos` asociado a la factura. |
+| `POST /facturas` | Preparado y bloqueado | Devuelve servicio no listo hasta Backend-04 para evitar persistencia sin enqueue transaccional. |
+
+### 9.4. Alineación con el contrato PostgreSQL
+
+Backend-03 consume las columnas reales del contrato aprobado.
+
+Para `sifen.facturas`, la respuesta de consulta incluye:
+
+- `id_factura`;
+- `numero_factura`;
+- `ruc_emisor`;
+- `ruc_receptor`;
+- `fecha_emision`;
+- `monto_total`;
+- `estado`;
+- `intentos_envio`;
+- `created_at`;
+- `updated_at`.
+
+La tabla `sifen.facturas` no contiene columna `trace_id`.  
+El `trace_id` histórico se conserva únicamente en `sifen.factura_eventos`, conforme al contrato físico aprobado.
+
+### 9.5. Protección de transiciones de estado
+
+`FacturaStateService` incorpora la regla de transición protegida:
+
+```text
+id_factura + estado_esperado -> nuevo_estado
+```
+
+Toda actualización condicional de estado debe validar `rows_affected`.
+
+Si `rows_affected == 0`, el backend debe tratar la operación como conflicto lógico y responder mediante `AppError::Conflict`.
+
+Esta regla evita actualizaciones inseguras basadas únicamente en `id_factura`.
+
+### 9.6. Dependencia agregada
+
+Backend-03 incorpora `validator` para validación estructural de DTOs:
+
+```toml
+validator = { version = "0.18", features = ["derive"] }
+```
+
+Además, se conserva la configuración de `sqlx` con soporte para PostgreSQL, UUID, fechas y decimales:
+
+```toml
+sqlx = { version = "0.8.6", features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "uuid",
+    "chrono",
+    "rust_decimal",
+] }
+```
+
+### 9.7. Validaciones de cierre
+
+Ejecutar desde la raíz del repositorio:
+
+```powershell
+cargo fmt
+cargo check
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+Resultado esperado:
+
+```text
+cargo check OK
+cargo fmt --check OK
+cargo clippy -- -D warnings OK
+cargo test --all-targets OK
+```
+
+### 9.8. Validación manual de endpoints
+
+Con el servidor iniciado:
+
+```powershell
+cargo run
+```
+
+Probar en otra consola:
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/health
+curl.exe -i http://127.0.0.1:8080/ready
+curl.exe -i http://127.0.0.1:8080/facturas/1
+curl.exe -i http://127.0.0.1:8080/facturas/1/eventos
+```
+
+Evidencia validada en DEV:
+
+```text
+GET /health                    200 OK
+GET /ready                     200 OK
+GET /facturas/1                200 OK
+GET /facturas/1/eventos        200 OK
+```
+
+### 9.9. Commits de cierre Backend-03
+
+```text
+95b4f04 feat(backend-fase-03): implementar api base de facturas
+a67d029 fix(backend-fase-03): alinear facturas con contrato db
+```
+
+### 9.10. Estado esperado
+
+```text
+Backend-03:
+- DTOs de facturas incorporados;
+- handlers y rutas /facturas incorporados;
+- FacturaService implementado;
+- FacturaStateService implementado con estado_esperado y rows_affected;
+- repositories SQLx consumen sifen.facturas y sifen.factura_eventos;
+- GET /facturas/{id_factura} validado;
+- GET /facturas/{id_factura}/eventos validado;
+- POST /facturas preparado pero bloqueado hasta Backend-04;
+- contrato PostgreSQL DB-06 preservado sin modificaciones;
+- cargo check OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+
+## 10. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00, Backend-01 y Backend-02.
-- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-02.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02 y Backend-03.
+- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-03.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
 - El endpoint `GET /ready` debe limitarse a validar de forma read-only el contrato mínimo aprobado en DB-06.
-- Backend-01 y Backend-02 no deben consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
+- Backend-01, Backend-02 y Backend-03 no deben consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
 - Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
 - La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
+- Backend-03 debe mantener `POST /facturas` bloqueado hasta Backend-04, cuando se implemente el enqueue transaccional.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 10. Configuración de entorno
+## 11. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
@@ -477,11 +656,11 @@ RUST_LOG=info
 
 ---
 
-## 11. Validaciones de cierre del backend
+## 12. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 11.1. Validaciones generales
+### 12.1. Validaciones generales
 
 ```powershell
 cargo check
@@ -490,7 +669,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 11.2. Evidencia esperada de Backend-00
+### 12.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -504,7 +683,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 11.3. Evidencia esperada de Backend-01
+### 12.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -520,7 +699,7 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 11.4. Evidencia esperada de Backend-02
+### 12.4. Evidencia esperada de Backend-02
 
 ```text
 Backend-02:
@@ -536,7 +715,29 @@ Backend-02:
 - cargo test --all-targets OK.
 ```
 
-### 11.5. Validación real contra DB-06 en TEST
+### 12.5. Evidencia esperada de Backend-03
+
+```text
+Backend-03:
+- API base de facturas incorporada;
+- DTOs, handlers, routes, services y repositories SQLx implementados;
+- GET /facturas/{id_factura} responde contra sifen.facturas;
+- GET /facturas/{id_factura}/eventos responde contra sifen.factura_eventos;
+- POST /facturas queda preparado pero bloqueado hasta Backend-04;
+- sifen.facturas se consulta sin columna trace_id porque no pertenece a la tabla principal;
+- sifen.factura_eventos conserva trace_id histórico;
+- FacturaStateService usa estado_esperado y valida rows_affected;
+- carpeta database/ preservada sin modificaciones;
+- contrato PostgreSQL DB-06 intacto;
+- cargo check OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK;
+- validación manual GET /facturas/1 OK;
+- validación manual GET /facturas/1/eventos OK.
+```
+
+### 12.6. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -552,7 +753,7 @@ cargo test --all-targets
 
 ---
 
-## 12. Estado por fases
+## 13. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción                                              |
 | ---------- | ------------- | --------------------------- | -------------------------------------------------------- |
@@ -566,23 +767,25 @@ cargo test --all-targets
 | Backend-00 | Backend Rust  | Implementada                | Git y estructura base Rust.                              |
 | Backend-01 | Backend Rust  | Implementada                | Configuración, PostgreSQL, `GET /health` y `GET /ready`. |
 | Backend-02 | Backend Rust  | Implementada                | Dominio y máquina de estados inicial.                    |
+| Backend-03 | Backend Rust  | Implementada                | API base de facturas e historial contra contrato DB-06.  |
 
 ---
 
-## 13. Próxima fase prevista del backend
+## 14. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-Después de Backend-02, la próxima fase deberá definirse mediante su Mini-SKILL correspondiente y mantener las reglas de aislamiento documental y técnico ya aplicadas:
+Después de Backend-03, la próxima fase prevista es Backend-04, orientada al cierre funcional de `POST /facturas` con inserción, evento inicial y enqueue transaccional en `pgmq`, siempre mediante su Mini-SKILL correspondiente y manteniendo las reglas de aislamiento documental y técnico ya aplicadas:
 
 - no modificar `database/migrations/` sin aprobación explícita;
 - no alterar el contrato DB-06 desde el backend;
 - no consumir mensajes PGMQ hasta que la fase correspondiente lo indique;
+- no cerrar `POST /facturas` como flujo funcional completo sin garantizar enqueue transaccional;
 - cerrar cada fase con validaciones, evidencia y commit independiente.
 
 ---
 
-## 14. Criterios de seguridad del repositorio
+## 15. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -592,7 +795,7 @@ Después de Backend-02, la próxima fase deberá definirse mediante su Mini-SKIL
 
 ---
 
-## 15. Estado actual resumido
+## 16. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
@@ -602,4 +805,6 @@ La Fase Backend-01 incorpora la configuración de entorno, el `PgPool`, el endpo
 
 La Fase Backend-02 incorpora la capa inicial de dominio y la máquina de estados, manteniendo intacto el contrato PostgreSQL aprobado.
 
-El proyecto queda preparado para continuar con la siguiente fase del backend mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado.
+La Fase Backend-03 incorpora la API base de facturas e historial, consumiendo `sifen.facturas` y `sifen.factura_eventos` mediante SQLx, validando manualmente `GET /facturas/1` y `GET /facturas/1/eventos`, y dejando `POST /facturas` preparado pero bloqueado hasta Backend-04 para evitar un flujo asíncrono final sin enqueue transaccional.
+
+El proyecto queda preparado para continuar con Backend-04 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado.
