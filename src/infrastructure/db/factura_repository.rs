@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+﻿use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 
@@ -124,5 +124,63 @@ impl FacturaRepository {
         .map_err(AppError::from)?;
 
         Ok(result.rows_affected())
+    }
+
+    pub async fn guardar_xml_generado(
+        tx: &mut Transaction<'_, Postgres>,
+        id_factura: i64,
+        xml_generado: &str,
+    ) -> Result<(), AppError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE sifen.facturas
+            SET
+                xml_generado = $2,
+                updated_at = now()
+            WHERE id_factura = $1
+            "#,
+        )
+        .bind(id_factura)
+        .bind(xml_generado)
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::from)?;
+
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!(
+                "No existe factura con id_factura {id_factura}."
+            )));
+        }
+
+        Ok(())
+    }
+
+    pub async fn guardar_xml_firmado(
+        tx: &mut Transaction<'_, Postgres>,
+        id_factura: i64,
+        xml_firmado: &str,
+    ) -> Result<(), AppError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE sifen.facturas
+            SET
+                xml_firmado = $2,
+                updated_at = now()
+            WHERE id_factura = $1
+            "#,
+        )
+        .bind(id_factura)
+        .bind(xml_firmado)
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::from)?;
+
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!(
+                "No existe factura con id_factura {id_factura}."
+            )));
+        }
+
+        Ok(())
     }
 }

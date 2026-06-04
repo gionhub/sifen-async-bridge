@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, fs};
 
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -38,7 +38,7 @@ fn process_once_result_skipped_permite_factura_opcional() {
     let result = ProcessOnceResult::Skipped {
         factura_id: Some(1001),
         msg_id: 55,
-        reason: "Factura en estado EnProcesoFirma; se esperaba Recibida.".to_string(),
+        reason: "Factura ya firmada; mensaje descartado de forma controlada.".to_string(),
     };
 
     assert_eq!(
@@ -46,13 +46,13 @@ fn process_once_result_skipped_permite_factura_opcional() {
         ProcessOnceResult::Skipped {
             factura_id: Some(1001),
             msg_id: 55,
-            reason: "Factura en estado EnProcesoFirma; se esperaba Recibida.".to_string(),
+            reason: "Factura ya firmada; mensaje descartado de forma controlada.".to_string(),
         }
     );
 }
 
 #[tokio::test]
-async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
+async fn process_once_mensaje_valido_genera_xml_firma_y_transiciona_a_firmada() {
     if env::var("RUN_DB_TESTS").ok().as_deref() != Some("1") {
         eprintln!(
             "Test omitido: configure RUN_DB_TESTS=1 y TEST_DATABASE_URL para ejecutar contra PostgreSQL TEST."
@@ -68,6 +68,13 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
         database_url.contains("sifen-async-bridge-test"),
         "Este test debe ejecutarse unicamente contra la base TEST."
     );
+
+    fs::create_dir_all("certs").expect("directorio certs debe poder crearse");
+    fs::write(
+        "certs/certificado_prueba.p12",
+        "certificado local simulado no productivo para test Backend-06",
+    )
+    .expect("certificado simulado local debe poder crearse");
 
     let config = AppConfig::for_tests(database_url);
     let pool = create_pg_pool(&config)
@@ -91,7 +98,7 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
 
     let state = AppState::new(pool.clone(), config);
     let trace_id = Uuid::new_v4();
-    let numero_factura = format!("B05-W-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let numero_factura = format!("B06-W-{}", &Uuid::new_v4().simple().to_string()[..12]);
 
     let mut tx = pool.begin().await.expect("transaccion TEST debe iniciar");
 
@@ -135,7 +142,7 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
             NULL,
             'Recibida',
             'api_recepcion',
-            'Factura de prueba recibida para validacion automatizada del worker.',
+            'Factura de prueba recibida para validacion automatizada del worker Backend-06.',
             0,
             $2
         )
@@ -173,9 +180,12 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
         }
     );
 
-    let estado_final: String = sqlx::query_scalar(
+    let factura_final = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
         r#"
-        SELECT estado
+        SELECT
+            estado,
+            xml_generado,
+            xml_firmado
         FROM sifen.facturas
         WHERE id_factura = $1
         "#,
@@ -183,9 +193,24 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
     .bind(id_factura)
     .fetch_one(&pool)
     .await
-    .expect("estado final debe consultarse");
+    .expect("factura final debe consultarse");
 
-    assert_eq!(estado_final, "EnProcesoFirma");
+    assert_eq!(factura_final.0, "Firmada");
+
+    let xml_generado = factura_final
+        .1
+        .expect("xml_generado debe quedar persistido");
+    let xml_firmado = factura_final.2.expect("xml_firmado debe quedar persistido");
+
+    assert!(xml_generado.contains("<FacturaElectronicaSimulada>"));
+    assert!(xml_generado.contains(&numero_factura));
+    assert!(xml_generado.contains("<RucEmisor>80000000-1</RucEmisor>"));
+    assert!(xml_generado.contains("<RucReceptor>90000000-2</RucReceptor>"));
+
+    assert!(xml_firmado.contains("<FacturaElectronicaSimulada>"));
+    assert!(xml_firmado.contains("FirmaDigitalSimulada"));
+    assert!(xml_firmado.contains("XAdES-BES-SIMULADA"));
+    assert!(xml_firmado.contains("DigestValue"));
 
     let worker_event = sqlx::query_as::<_, (String, String, String, Option<i32>, Option<Uuid>)>(
         r#"
@@ -212,6 +237,32 @@ async fn process_once_mensaje_valido_transiciona_a_en_proceso_firma() {
     assert_eq!(worker_event.2, "worker_pgmq");
     assert_eq!(worker_event.3, Some(0));
     assert_eq!(worker_event.4, Some(trace_id));
+
+    let firma_event = sqlx::query_as::<_, (String, String, String, Option<i32>, Option<Uuid>)>(
+        r#"
+        SELECT
+            estado_anterior,
+            estado_nuevo,
+            proceso_origen,
+            intento,
+            trace_id
+        FROM sifen.factura_eventos
+        WHERE id_factura = $1
+          AND proceso_origen = 'firma_digital_simulada'
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(id_factura)
+    .fetch_one(&pool)
+    .await
+    .expect("evento firma_digital_simulada debe existir");
+
+    assert_eq!(firma_event.0, "EnProcesoFirma");
+    assert_eq!(firma_event.1, "Firmada");
+    assert_eq!(firma_event.2, "firma_digital_simulada");
+    assert_eq!(firma_event.3, Some(0));
+    assert_eq!(firma_event.4, Some(trace_id));
 
     let remaining_job_count: i64 = sqlx::query_scalar(
         r#"

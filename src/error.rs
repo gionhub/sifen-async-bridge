@@ -1,4 +1,4 @@
-use axum::{http::StatusCode, response::IntoResponse, Json};
+﻿use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -26,6 +26,12 @@ pub enum AppError {
 
     #[error("servicio no listo: {0}")]
     ServiceNotReady(String),
+
+    #[error("error controlado generando XML simulado")]
+    XmlGenerationError,
+
+    #[error("error controlado de firma digital simulada")]
+    SigningError,
 
     #[error("error de base de datos")]
     Database(#[from] sqlx::Error),
@@ -55,6 +61,14 @@ impl AppError {
         Self::ServiceNotReady(message.into())
     }
 
+    pub fn xml_generation_error() -> Self {
+        Self::XmlGenerationError
+    }
+
+    pub fn signing_error() -> Self {
+        Self::SigningError
+    }
+
     pub fn internal() -> Self {
         Self::Internal("Error interno controlado.".to_string())
     }
@@ -72,6 +86,8 @@ impl AppError {
             Self::NotFound(_) => "NOT_FOUND",
             Self::Conflict(_) => "CONFLICT",
             Self::ServiceNotReady(_) => "SERVICE_NOT_READY",
+            Self::XmlGenerationError => "XML_GENERATION_ERROR",
+            Self::SigningError => "SIGNING_ERROR",
             Self::Database(_) => "DATABASE_ERROR",
             Self::Internal(_) => "INTERNAL_ERROR",
         }
@@ -86,6 +102,8 @@ impl AppError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::ServiceNotReady(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::XmlGenerationError => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::SigningError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -102,6 +120,12 @@ impl AppError {
             Self::NotFound(message) => message.clone(),
             Self::Conflict(message) => message.clone(),
             Self::ServiceNotReady(message) => message.clone(),
+            Self::XmlGenerationError => {
+                "Ocurrio un error controlado al generar el XML simulado.".to_string()
+            }
+            Self::SigningError => {
+                "Ocurrio un error controlado durante la firma digital simulada.".to_string()
+            }
             Self::Database(_) => {
                 "Ocurrio un error controlado al consultar la base de datos.".to_string()
             }

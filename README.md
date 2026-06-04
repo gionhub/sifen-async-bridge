@@ -19,7 +19,7 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación |
 | ------------------------ | --------------------------------- | ----------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust. |
-| Backend Rust             | Implementado hasta Backend-05     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas` y worker asíncrono Tokio para consumo inicial de `sifen_jobs`. |
+| Backend Rust             | Implementado hasta Backend-06     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas`, worker asíncrono Tokio, generación XML simulada, firma digital simulada y transición hasta `Firmada`. |
 | Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante las fases backend. |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `cargo fmt --check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`. |
 
@@ -155,7 +155,7 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consume el contrato PostgreSQL existente.
 
-Hasta Backend-05, el backend incorpora:
+Hasta Backend-06, el backend incorpora:
 
 - estructura base del proyecto Rust;
 - carga segura de configuración mediante `AppConfig`;
@@ -172,13 +172,20 @@ Hasta Backend-05, el backend incorpora:
 - unidad testeable `SifenWorker::process_once` para procesar un mensaje sin depender del loop infinito;
 - transición inicial `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`;
 - registro de evento histórico `worker_pgmq`;
-- borrado controlado del mensaje PGMQ únicamente después del éxito autorizado por Backend-05.
+- generación de XML simulado determinístico;
+- firma digital simulada tipo XAdES-BES-SIMULADA;
+- persistencia de `xml_generado` y `xml_firmado`;
+- transición `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`;
+- registro de evento histórico `firma_digital_simulada`;
+- borrado controlado del mensaje PGMQ únicamente después de completar el procesamiento autorizado por Backend-06.
 
-Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04 y Backend-05 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05 y Backend-06 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
 
 En Backend-04, el endpoint `POST /facturas` queda habilitado funcionalmente y ejecuta insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL.
 
 En Backend-05, el worker Tokio consume mensajes de `sifen_jobs`, carga la factura relacionada, ejecuta la transición `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`, registra el evento `worker_pgmq` y borra el mensaje únicamente después del procesamiento exitoso autorizado por la fase.
+
+En Backend-06, el worker amplía el procesamiento autorizado: genera XML simulado, realiza firma digital simulada, persiste `xml_generado` y `xml_firmado`, transiciona `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`, registra el evento `firma_digital_simulada` y borra el mensaje solo después del éxito completo de la fase.
 
 ---
 
@@ -1230,10 +1237,352 @@ Backend-05 no implementa:
 ---
 
 
-## 12. Reglas de integración entre BD y Backend
+
+## 12. Backend Fase 06 — XML y firma digital simulada
+
+### 12.1. Alcance implementado
+
+La Fase Backend-06 incorpora la generación de XML simulado y la firma digital simulada dentro del worker asíncrono, manteniendo intacto el contrato PostgreSQL DB-06.
+
+El alcance implementado incluye:
+
+- creación del módulo `src/infrastructure/xml/`;
+- creación de `src/infrastructure/xml/factura_xml_builder.rs`;
+- creación del módulo `src/infrastructure/signer/`;
+- creación de `src/infrastructure/signer/xades_simulated_signer.rs`;
+- incorporación de `quick-xml` para construir XML determinístico;
+- incorporación de `sha2` y `hex` para generar una marca técnica verificable de firma simulada;
+- incorporación de `tempfile` como dependencia de pruebas;
+- ampliación controlada de `AppError` con `XML_GENERATION_ERROR` y `SIGNING_ERROR`;
+- incorporación de métodos en `FacturaRepository` para persistir `xml_generado` y `xml_firmado`;
+- actualización de `SifenWorker::process_once` para continuar desde `EnProcesoFirma` hasta `Firmada`;
+- generación de XML simulado con datos mínimos de factura;
+- firma digital simulada con marca `XAdES-BES-SIMULADA`;
+- persistencia de `xml_generado` y `xml_firmado` en `sifen.facturas`;
+- transición `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`;
+- registro del evento histórico con `proceso_origen = firma_digital_simulada`;
+- borrado del mensaje PGMQ únicamente después del procesamiento exitoso completo de Backend-06;
+- pruebas unitarias de XML;
+- pruebas unitarias de firma simulada;
+- prueba automatizada del worker para validar XML, firma, persistencia, transición a `Firmada`, evento y borrado de mensaje;
+- validación manual contra PostgreSQL TEST.
+
+### 12.2. Flujo funcional implementado
+
+El flujo autorizado en Backend-06 queda definido así:
+
+```text
+pgmq.read('sifen_jobs', visibility_timeout, 1)
+→ deserializar FacturaJobPayload
+→ cargar factura desde sifen.facturas
+→ si está en Recibida:
+    BEGIN
+      FacturaStateService::transicionar_estado_factura(
+        Recibida -> EnProcesoFirma,
+        proceso_origen = worker_pgmq
+      )
+    COMMIT
+→ si está en EnProcesoFirma:
+    continuar procesamiento autorizado de Backend-06
+→ generar XML simulado determinístico
+→ firmar XML de forma simulada
+→ BEGIN
+    guardar xml_generado
+    guardar xml_firmado
+    FacturaStateService::transicionar_estado_factura(
+      EnProcesoFirma -> Firmada,
+      proceso_origen = firma_digital_simulada
+    )
+  COMMIT
+→ pgmq.delete('sifen_jobs', msg_id)
+```
+
+La transición final de esta fase se realiza con:
+
+```text
+estado_esperado = EnProcesoFirma
+nuevo_estado    = Firmada
+proceso_origen  = firma_digital_simulada
+```
+
+El worker no actualiza `sifen.facturas.estado` directamente. Toda transición real sigue pasando por `FacturaStateService`, que valida la matriz de estados y el resultado de `rows_affected`.
+
+### 12.3. XML simulado
+
+El builder XML se implementa en:
+
+```text
+src/infrastructure/xml/factura_xml_builder.rs
+```
+
+Estructura mínima generada:
+
+```xml
+<FacturaElectronicaSimulada>
+  <IdFactura>...</IdFactura>
+  <NumeroFactura>...</NumeroFactura>
+  <RucEmisor>...</RucEmisor>
+  <RucReceptor>...</RucReceptor>
+  <FechaEmision>...</FechaEmision>
+  <MontoTotal>...</MontoTotal>
+</FacturaElectronicaSimulada>
+```
+
+Reglas implementadas:
+
+- XML simulado, no fiscal real.
+- XML determinístico para un mismo fixture.
+- XML con campos mínimos de factura.
+- XML sin secretos, contraseñas, rutas sensibles ni `DATABASE_URL`.
+- XML persistido en `sifen.facturas.xml_generado`.
+
+### 12.4. Firma digital simulada
+
+El signer se implementa en:
+
+```text
+src/infrastructure/signer/xades_simulated_signer.rs
+```
+
+La firma es una simulación técnica para portafolio y pruebas locales. No representa una firma legal, productiva ni válida ante SET/SIFEN.
+
+Marca agregada al XML firmado:
+
+```xml
+<FirmaDigitalSimulada algoritmo="SHA256-RSA" tipo="XAdES-BES-SIMULADA">
+  <DigestValue>...</DigestValue>
+</FirmaDigitalSimulada>
+```
+
+Reglas implementadas:
+
+- usa certificado local de prueba definido por `SIFEN_CERT_PATH`;
+- usa password local de prueba definido por `SIFEN_CERT_PASSWORD`;
+- no imprime ni expone la contraseña;
+- no versiona certificados reales;
+- maneja certificado faltante como `SIGNING_ERROR` controlado;
+- maneja password vacío como `CONFIG_ERROR` controlado;
+- persiste el resultado en `sifen.facturas.xml_firmado` únicamente si la firma simulada fue exitosa.
+
+### 12.5. Variables de entorno de Backend-06
+
+Variables relevantes:
+
+```env
+SIFEN_CERT_PATH=./certs/certificado_prueba.p12
+SIFEN_CERT_PASSWORD=changeit
+```
+
+Notas:
+
+- `SIFEN_CERT_PASSWORD=changeit` es un valor local de prueba, no un secreto real.
+- El archivo `.env.example` puede contener valores ficticios de estructura.
+- El archivo `.env` real no debe versionarse.
+- Los certificados reales no deben versionarse.
+
+### 12.6. Protección de certificados y secretos
+
+El repositorio conserva reglas de `.gitignore` para impedir versionar certificados privados:
+
+```gitignore
+/certs/*
+!/certs/.gitkeep
+*.p12
+*.pfx
+*.key
+*.pem
+```
+
+Se permite conservar:
+
+```text
+certs/.gitkeep
+```
+
+Para pruebas locales se puede crear un certificado simulado no productivo:
+
+```powershell
+New-Item -ItemType Directory -Force certs | Out-Null
+"certificado local simulado no productivo" | Out-File -Encoding utf8 certs\certificado_prueba.p12
+```
+
+El archivo `certs/certificado_prueba.p12` no debe aparecer en `git status`.
+
+### 12.7. Repositories ampliados
+
+En `src/infrastructure/db/factura_repository.rs` se agregan métodos controlados:
+
+```rust
+guardar_xml_generado(...)
+guardar_xml_firmado(...)
+```
+
+Reglas implementadas:
+
+- usan `sifen.facturas` con schema calificado;
+- no crean ni modifican columnas;
+- no ejecutan DDL;
+- actualizan `updated_at`;
+- retornan error controlado si la factura no existe;
+- no guardan `xml_firmado` si la firma simulada falla antes.
+
+### 12.8. Pruebas automatizadas de Backend-06
+
+Backend-06 eleva la suite visible a 37 pruebas ejecutadas correctamente.
+
+Pruebas nuevas o actualizadas:
+
+| Prueba | Propósito |
+| ------ | --------- |
+| `xml_contiene_campos_minimos` | Valida estructura mínima del XML simulado. |
+| `xml_es_deterministico_para_el_mismo_fixture` | Valida determinismo del builder XML. |
+| `xml_no_contiene_secretos` | Verifica que el XML no incluya secretos. |
+| `firma_simulada_agrega_marca_esperada` | Verifica marca `FirmaDigitalSimulada`. |
+| `certificado_faltante_retorna_error_controlado` | Valida error controlado sin exponer secretos. |
+| `password_vacio_retorna_error_controlado_sin_exponer_secretos` | Valida `CONFIG_ERROR` sanitizado. |
+| `process_once_mensaje_valido_genera_xml_firma_y_transiciona_a_firmada` | Valida flujo real del worker: XML, firma, persistencia, transición a `Firmada`, evento y delete. |
+
+Validación ejecutada:
+
+```powershell
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+src/lib.rs:          29 tests OK
+src/main.rs:          0 tests OK
+tests/api.rs:         3 tests OK
+tests/integration.rs: 1 test OK
+tests/worker.rs:      4 tests OK
+Total visible:       37 tests OK
+0 failed
+```
+
+### 12.9. Validación real contra TEST
+
+Se ejecutó la suite del worker contra PostgreSQL TEST:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+$env:SIFEN_CERT_PATH="./certs/certificado_prueba.p12"
+$env:SIFEN_CERT_PASSWORD="changeit"
+
+cargo test --test worker -- --nocapture
+```
+
+Resultado:
+
+```text
+running 4 tests
+4 passed; 0 failed
+```
+
+### 12.10. Evidencia manual validada en TEST
+
+Facturas validadas manualmente:
+
+| `id_factura` | `numero_factura` | Estado final | `xml_generado` | `xml_firmado` |
+| -----------: | ---------------- | ------------ | -------------- | ------------- |
+| `10` | `B06-W-32107c6f139e` | `Firmada` | `true` | `true` |
+| `9`  | `B06-W-b09474ff5a87` | `Firmada` | `true` | `true` |
+| `8`  | `B06-W-5af529103b2c` | `Firmada` | `true` | `true` |
+
+Eventos validados:
+
+| `id_factura` | `estado_anterior` | `estado_nuevo` | `proceso_origen` | `intento` |
+| -----------: | ----------------- | -------------- | ---------------- | --------: |
+| `10` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
+| `10` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
+| `10` | `NULL` | `Recibida` | `api_recepcion` | `0` |
+| `9` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
+| `9` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
+| `9` | `NULL` | `Recibida` | `api_recepcion` | `0` |
+| `8` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
+| `8` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
+| `8` | `NULL` | `Recibida` | `api_recepcion` | `0` |
+
+Resultado:
+
+```text
+Backend-06 validado correctamente en TEST:
+- estado final Firmada;
+- xml_generado persistido;
+- xml_firmado persistido;
+- evento worker_pgmq registrado;
+- evento firma_digital_simulada registrado;
+- trace_id consistente por factura;
+- mensaje PGMQ borrado después del procesamiento exitoso.
+```
+
+### 12.11. Validaciones de cierre Backend-06
+
+Validaciones ejecutadas:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo clippy -- -D warnings
+cargo test --all-targets
+cargo test --test worker -- --nocapture
+```
+
+Resultado:
+
+```text
+cargo fmt OK
+cargo fmt --check OK
+cargo check OK
+cargo clippy -- -D warnings OK
+cargo test --all-targets OK
+cargo test --test worker -- --nocapture OK
+```
+
+### 12.12. Archivos incorporados o modificados en Backend-06
+
+| Archivo | Cambio |
+| ------- | ------ |
+| `Cargo.toml` | Agrega dependencias `quick-xml`, `sha2`, `hex` y dev-dependency `tempfile`. |
+| `Cargo.lock` | Actualiza lockfile de dependencias. |
+| `src/error.rs` | Agrega errores `XmlGenerationError` y `SigningError`. |
+| `src/infrastructure/mod.rs` | Expone módulos `xml` y `signer`. |
+| `src/infrastructure/xml/mod.rs` | Declara `factura_xml_builder`. |
+| `src/infrastructure/xml/factura_xml_builder.rs` | Implementa XML builder simulado y pruebas unitarias. |
+| `src/infrastructure/signer/mod.rs` | Declara `xades_simulated_signer`. |
+| `src/infrastructure/signer/xades_simulated_signer.rs` | Implementa firma simulada y pruebas unitarias. |
+| `src/infrastructure/db/factura_repository.rs` | Agrega persistencia de `xml_generado` y `xml_firmado`. |
+| `src/worker/sifen_worker.rs` | Integra XML, firma simulada, transición a `Firmada` y delete final. |
+| `tests/worker/sifen_worker_test.rs` | Actualiza prueba del worker para validar Backend-06. |
+| `README.md` | Documenta el cierre funcional de Backend-06. |
+
+### 12.13. Fuera de alcance preservado
+
+Backend-06 no implementa:
+
+- simulador local SET/SIFEN;
+- cliente HTTP `reqwest` hacia simulador;
+- transición `Firmada` -> `EnviadaSET`;
+- transición `EnviadaSET` -> `Aprobada`;
+- transición `EnviadaSET` -> `Rechazada`;
+- backoff exponencial;
+- reintentos técnicos;
+- movimiento funcional a `sifen_dlq`;
+- firma legal productiva;
+- integración real con SET/SIFEN;
+- validación fiscal real;
+- cambios al contrato PostgreSQL.
+
+---
+
+## 13. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04 y Backend-05.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05 y Backend-06.
 - No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de fases backend.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
@@ -1243,13 +1592,15 @@ Backend-05 no implementa:
 - Backend-05 puede leer y borrar mensajes de `sifen_jobs` únicamente mediante el worker autorizado.
 - Backend-05 no debe crear colas físicas PGMQ.
 - Backend-05 no debe implementar XML, firma, simulador, reintentos ni DLQ funcional.
+- Backend-06 puede generar XML simulado, firmar de forma simulada, persistir `xml_generado` y `xml_firmado`, transicionar a `Firmada` y borrar mensajes procesados.
+- Backend-06 no debe implementar envío al simulador, backoff, reintentos técnicos ni DLQ funcional.
 - Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
 - La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 13. Configuración de entorno
+## 14. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
@@ -1265,6 +1616,11 @@ TEST_DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge-
 SIFEN_QUEUE_NAME=sifen_jobs
 SIFEN_DLQ_NAME=sifen_dlq
 SIFEN_WORKER_ENABLED=false
+SIFEN_WORKER_POLL_INTERVAL_SECONDS=5
+SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS=30
+SIFEN_MAX_RETRIES=5
+SIFEN_CERT_PATH=./certs/certificado_prueba.p12
+SIFEN_CERT_PASSWORD=changeit
 RUST_LOG=info
 ```
 
@@ -1308,13 +1664,38 @@ cargo run
 
 > Usar credenciales reales únicamente en variables de entorno locales no versionadas.
 
+Para ejecutar Backend-06 contra TEST con worker habilitado y certificado simulado local:
+
+```powershell
+New-Item -ItemType Directory -Force certs | Out-Null
+"certificado local simulado no productivo" | Out-File -Encoding utf8 certs\certificado_prueba.p12
+
+$env:APP_NAME="sifen-async-bridge"
+$env:APP_ENV="test"
+$env:APP_HOST="127.0.0.1"
+$env:APP_PORT="8080"
+$env:RUST_LOG="info"
+$env:DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+$env:SIFEN_WORKER_ENABLED="true"
+$env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
+$env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
+$env:SIFEN_CERT_PATH="./certs/certificado_prueba.p12"
+$env:SIFEN_CERT_PASSWORD="changeit"
+
+cargo run
+```
+
+> `SIFEN_CERT_PASSWORD=changeit` es un valor local de prueba. No usar certificados ni contraseñas productivas en este proyecto.
+
 ---
 
-## 14. Validaciones de cierre del backend
+## 15. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 14.1. Validaciones generales
+### 15.1. Validaciones generales
 
 ```powershell
 cargo fmt
@@ -1324,7 +1705,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 14.2. Evidencia esperada de Backend-00
+### 15.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -1338,7 +1719,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 14.3. Evidencia esperada de Backend-01
+### 15.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -1354,7 +1735,7 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 14.4. Evidencia esperada de Backend-02
+### 15.4. Evidencia esperada de Backend-02
 
 ```text
 Backend-02:
@@ -1370,7 +1751,7 @@ Backend-02:
 - cargo test --all-targets OK.
 ```
 
-### 14.5. Evidencia esperada de Backend-03
+### 15.5. Evidencia esperada de Backend-03
 
 ```text
 Backend-03:
@@ -1392,7 +1773,7 @@ Backend-03:
 - validación manual GET /facturas/1/eventos OK.
 ```
 
-### 14.6. Evidencia esperada de Backend-04
+### 15.6. Evidencia esperada de Backend-04
 
 ```text
 Backend-04:
@@ -1415,7 +1796,7 @@ Backend-04:
 ```
 
 
-### 14.7. Evidencia esperada de Backend-05
+### 15.7. Evidencia esperada de Backend-05
 
 ```text
 Backend-05:
@@ -1439,7 +1820,35 @@ Backend-05:
 - cargo test --all-targets OK.
 ```
 
-### 14.8. Validación real contra DB-06 en TEST
+
+### 15.8. Evidencia esperada de Backend-06
+
+```text
+Backend-06:
+- src/infrastructure/xml/factura_xml_builder.rs implementa XML builder simulado;
+- XML generado incluye id_factura, numero_factura, ruc_emisor, ruc_receptor, fecha_emision y monto_total;
+- XML generado es determinístico para fixture controlado;
+- XML generado no contiene secretos;
+- src/infrastructure/signer/xades_simulated_signer.rs implementa firma digital simulada;
+- firma simulada agrega marca FirmaDigitalSimulada con tipo XAdES-BES-SIMULADA;
+- certificado faltante se maneja con error controlado sin exponer password;
+- password vacío se maneja como configuración inválida sin exponer secretos;
+- FacturaRepository permite persistir xml_generado y xml_firmado en sifen.facturas;
+- SifenWorker::process_once genera XML, firma, persiste ambos campos y transiciona EnProcesoFirma -> Firmada;
+- transición a Firmada usa FacturaStateService con estado_esperado = EnProcesoFirma;
+- evento firma_digital_simulada se registra en sifen.factura_eventos;
+- mensaje procesado se borra con pgmq.delete después del commit exitoso;
+- no se implementan simulador, envío HTTP, backoff, reintentos ni DLQ funcional;
+- no se modifican database/migrations, database/verification, database/status, database/VERSION.md ni database/MIGRATION_RULES.md;
+- prueba manual contra TEST valida facturas en Firmada, xml_generado, xml_firmado y eventos cronológicos;
+- cargo fmt OK;
+- cargo fmt --check OK;
+- cargo check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+### 15.9. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -1462,7 +1871,7 @@ cargo test --test worker -- --nocapture
 
 > Esta validación debe ejecutarse únicamente en un ambiente local o de prueba preparado para verificar el contrato DB-06.
 
-### 14.9. Prueba manual de `POST /facturas` contra TEST
+### 15.10. Prueba manual de `POST /facturas` contra TEST
 
 Con el servidor iniciado contra TEST:
 
@@ -1498,7 +1907,7 @@ HTTP/1.1 202 Accepted
 
 ---
 
-## 15. Estado por fases
+## 16. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción |
 | ---------- | ------------- | --------------------------- | ----------- |
@@ -1515,28 +1924,31 @@ HTTP/1.1 202 Accepted
 | Backend-03 | Backend Rust  | Implementada                | API base de facturas e historial contra contrato DB-06. |
 | Backend-04 | Backend Rust  | Implementada                | PGMQ y encolado transaccional real de `POST /facturas`. |
 | Backend-05 | Backend Rust  | Implementada                | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado. |
+| Backend-06 | Backend Rust  | Implementada                | Generación XML simulada, firma digital simulada, persistencia de `xml_generado`/`xml_firmado`, transición `EnProcesoFirma` -> `Firmada` y evento `firma_digital_simulada`. |
 
 ---
 
-## 16. Próxima fase prevista del backend
+## 17. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-Después de Backend-05, la próxima fase prevista es Backend-06, orientada a la generación XML y firma digital simulada.
+Después de Backend-06, la próxima fase prevista es Backend-07, orientada al envío del XML firmado al simulador SET/SIFEN local y la resiliencia del flujo asíncrono.
 
-Backend-06 deberá ejecutarse mediante su Mini-SKILL correspondiente y sin adelantar envío al simulador SET/SIFEN, reintentos ni DLQ funcional fuera del alcance autorizado.
+Backend-07 deberá ejecutarse mediante su Mini-SKILL correspondiente. En esa fase podrán incorporarse, de forma controlada y testeada, el cliente HTTP, el simulador local, la transición `Firmada` -> `EnviadaSET`, la evaluación de respuestas, reintentos, backoff y DLQ funcional.
 
 Reglas vigentes para la siguiente fase:
 
 - no modificar `database/migrations/` sin aprobación explícita;
 - no alterar el contrato DB-06 desde el backend;
-- no consumir mensajes PGMQ fuera de los flujos autorizados por fase;
-- no adelantar envío al simulador, reintentos ni DLQ sin fase aprobada;
-- cerrar cada fase con validaciones, evidencia y commit independiente.
+- no crear colas físicas desde Rust;
+- mantener `FacturaStateService` como único punto autorizado para cambios reales de estado;
+- usar los procesos oficiales `envio_simulador_set`, `simulador_set_respuesta_200`, `simulador_set_rechazo_funcional`, `retry_handler` y `dlq_handler` según corresponda;
+- no tratar rechazos funcionales `400/422` como errores técnicos reintentables;
+- cerrar la fase con validaciones, evidencia y commit independiente.
 
 ---
 
-## 17. Criterios de seguridad del repositorio
+## 18. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -1546,7 +1958,7 @@ Reglas vigentes para la siguiente fase:
 
 ---
 
-## 18. Estado actual resumido
+## 19. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
@@ -1562,4 +1974,6 @@ La Fase Backend-04 habilita `POST /facturas` como flujo funcional real, ejecutan
 
 La Fase Backend-05 incorpora el worker asíncrono con Tokio para el consumo inicial de `sifen_jobs`. El worker lee un mensaje, carga la factura, valida el estado `Recibida`, transiciona a `EnProcesoFirma` mediante `FacturaStateService`, registra el evento `worker_pgmq` y borra el mensaje solo después del procesamiento exitoso. La fase valida manual y automatizadamente el flujo contra TEST, mantiene intacto el contrato PostgreSQL y no adelanta XML, firma, simulador, reintentos ni DLQ funcional.
 
-El proyecto queda preparado para continuar con Backend-06 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y sin adelantar fases posteriores.
+La Fase Backend-06 incorpora la generación XML simulada y la firma digital simulada. El worker ahora procesa mensajes desde `sifen_jobs`, genera XML, lo firma de forma simulada, persiste `xml_generado` y `xml_firmado`, transiciona `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`, registra el evento `firma_digital_simulada` y borra el mensaje únicamente después del éxito completo. La fase valida manual y automatizadamente el flujo contra TEST, mantiene intacto el contrato PostgreSQL y no adelanta envío al simulador, backoff, reintentos ni DLQ funcional.
+
+El proyecto queda preparado para continuar con Backend-07 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando hacia el envío al simulador SET/SIFEN y la resiliencia controlada del flujo.
