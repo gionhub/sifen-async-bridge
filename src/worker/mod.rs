@@ -1,3 +1,1 @@
-//! Worker asíncrono.
-//!
-//! Backend-00 no implementa polling, procesamiento de cola ni DLQ.
+pub mod sifen_worker;

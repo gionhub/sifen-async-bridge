@@ -19,8 +19,8 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación |
 | ------------------------ | --------------------------------- | ----------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust. |
-| Backend Rust             | Implementado hasta Backend-04     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial y encolado transaccional real de `POST /facturas`. |
-| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante Backend-04. |
+| Backend Rust             | Implementado hasta Backend-05     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas` y worker asíncrono Tokio para consumo inicial de `sifen_jobs`. |
+| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante las fases backend. |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `cargo fmt --check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`. |
 
 ---
@@ -155,7 +155,7 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consume el contrato PostgreSQL existente.
 
-Hasta Backend-04, el backend incorpora:
+Hasta Backend-05, el backend incorpora:
 
 - estructura base del proyecto Rust;
 - carga segura de configuración mediante `AppConfig`;
@@ -167,11 +167,18 @@ Hasta Backend-04, el backend incorpora:
 - API base de consulta de facturas;
 - consulta de historial de eventos;
 - adapter `PgmqQueue`;
-- flujo funcional real de `POST /facturas` con insert de factura, evento inicial y enqueue transaccional en `sifen_jobs`.
+- flujo funcional real de `POST /facturas` con insert de factura, evento inicial y enqueue transaccional en `sifen_jobs`;
+- worker asíncrono con Tokio para consumir mensajes desde `sifen_jobs`;
+- unidad testeable `SifenWorker::process_once` para procesar un mensaje sin depender del loop infinito;
+- transición inicial `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`;
+- registro de evento histórico `worker_pgmq`;
+- borrado controlado del mensaje PGMQ únicamente después del éxito autorizado por Backend-05.
 
-Durante Backend-00, Backend-01, Backend-02, Backend-03 y Backend-04 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04 y Backend-05 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
 
-En Backend-04, el endpoint `POST /facturas` queda habilitado funcionalmente y ejecuta insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL, sin consumir mensajes como worker.
+En Backend-04, el endpoint `POST /facturas` queda habilitado funcionalmente y ejecuta insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL.
+
+En Backend-05, el worker Tokio consume mensajes de `sifen_jobs`, carga la factura relacionada, ejecuta la transición `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`, registra el evento `worker_pgmq` y borra el mensaje únicamente después del procesamiento exitoso autorizado por la fase.
 
 ---
 
@@ -883,25 +890,366 @@ Total visible           25 tests OK
 
 ---
 
-## 11. Reglas de integración entre BD y Backend
+
+## 11. Backend Fase 05 — Worker asíncrono con Tokio
+
+### 11.1. Alcance implementado
+
+La Fase Backend-05 incorpora el primer consumo funcional controlado de mensajes desde la cola `sifen_jobs`, manteniendo intacto el contrato PostgreSQL DB-06.
+
+El alcance implementado incluye:
+
+- extensión controlada de `PgmqQueue` para lectura y borrado de mensajes;
+- método `read_one` para leer un único mensaje desde `sifen_jobs`;
+- método `delete` para borrar un mensaje por `msg_id` después del éxito controlado;
+- estructura `PgmqMessage<T>` para transportar metadatos PGMQ y payload tipado;
+- deserialización del payload `FacturaJobPayload` desde JSON;
+- incorporación del módulo `src/worker/`;
+- creación de `SifenWorker`;
+- creación de `SifenWorker::process_once` como unidad testeable;
+- creación de `SifenWorker::run_forever` para ejecución continua;
+- integración del worker en `main.rs` mediante `tokio::spawn`;
+- ejecución del worker únicamente cuando `SIFEN_WORKER_ENABLED=true`;
+- transición `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`;
+- registro de evento histórico con `proceso_origen = worker_pgmq`;
+- borrado controlado del mensaje después del `commit` exitoso;
+- pruebas automatizadas del worker en `tests/worker.rs` y `tests/worker/sifen_worker_test.rs`.
+
+### 11.2. Flujo funcional implementado
+
+El flujo autorizado en Backend-05 queda definido así:
+
+```text
+pgmq.read('sifen_jobs', visibility_timeout, 1)
+→ deserializar FacturaJobPayload
+→ cargar factura desde sifen.facturas
+→ validar que la factura exista
+→ validar que la factura esté en estado Recibida
+→ BEGIN
+    FacturaStateService::transicionar_estado_factura(
+      Recibida -> EnProcesoFirma,
+      proceso_origen = worker_pgmq
+    )
+  COMMIT
+→ pgmq.delete('sifen_jobs', msg_id)
+```
+
+La transición se realiza con:
+
+```text
+estado_esperado = Recibida
+nuevo_estado    = EnProcesoFirma
+proceso_origen  = worker_pgmq
+```
+
+El worker no actualiza `sifen.facturas.estado` directamente. Toda transición real pasa por `FacturaStateService`, que ya valida la matriz de estados y el resultado de `rows_affected`.
+
+### 11.3. Adapter PGMQ ampliado
+
+En Backend-05, `src/infrastructure/queue/pgmq_queue.rs` mantiene el método de Backend-04:
+
+```rust
+send_in_tx(...)
+```
+
+Y agrega los métodos autorizados para worker:
+
+```rust
+read_one(...)
+delete(...)
+```
+
+Reglas implementadas:
+
+- solo se permite operar sobre `sifen_jobs`;
+- no se crean colas desde Rust;
+- no se usa `pgmq.create`;
+- no se usa `pgmq.pop`;
+- no se usa `pgmq.archive`;
+- el borrado se hace explícitamente con `pgmq.delete`;
+- el worker decide cuándo borrar, después del procesamiento exitoso;
+- los errores de cola se tratan como `QUEUE_UNAVAILABLE`.
+
+SQL equivalente para lectura:
+
+```sql
+SELECT
+    msg_id,
+    read_ct,
+    enqueued_at,
+    vt,
+    message::text AS message_json
+FROM pgmq.read($1, $2, 1);
+```
+
+SQL equivalente para borrado:
+
+```sql
+SELECT pgmq.delete($1, $2);
+```
+
+### 11.4. Worker Tokio
+
+El worker se implementa en:
+
+```text
+src/worker/sifen_worker.rs
+```
+
+Componentes principales:
+
+| Elemento | Propósito |
+| -------- | --------- |
+| `SifenWorker` | Orquestar consumo inicial de mensajes. |
+| `process_once` | Procesar una unidad de trabajo de forma testeable. |
+| `run_forever` | Ejecutar polling continuo cuando el worker esté habilitado. |
+| `ProcessOnceResult::NoMessage` | Indicar que la cola no tenía mensajes visibles. |
+| `ProcessOnceResult::Processed` | Indicar mensaje procesado y borrado correctamente. |
+| `ProcessOnceResult::Skipped` | Indicar mensaje omitido de forma controlada. |
+
+El worker usa `AppState`, por lo que reutiliza:
+
+- `PgPool`;
+- `AppConfig`;
+- `PgmqQueue`.
+
+### 11.5. Integración en `main.rs`
+
+El worker se activa únicamente por configuración:
+
+```env
+SIFEN_WORKER_ENABLED=true
+```
+
+Si la variable está en `false`, el servidor HTTP inicia normalmente sin worker.
+
+Cuando está habilitado, `main.rs` crea un `SifenWorker` y lo ejecuta con:
+
+```rust
+tokio::spawn(...)
+```
+
+Esto permite correr el servidor HTTP y el worker en el mismo proceso durante esta fase, sin obligar todavía a crear un binario separado.
+
+### 11.6. Variables de entorno de Backend-05
+
+Variables relevantes:
+
+```env
+SIFEN_WORKER_ENABLED=false
+SIFEN_WORKER_POLL_INTERVAL_SECONDS=5
+SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS=30
+SIFEN_MAX_RETRIES=5
+SIFEN_QUEUE_NAME=sifen_jobs
+SIFEN_DLQ_NAME=sifen_dlq
+```
+
+Notas:
+
+- `SIFEN_WORKER_ENABLED=false` se mantiene como valor seguro por defecto.
+- `SIFEN_MAX_RETRIES` queda cargada por configuración, pero Backend-05 no implementa reintentos funcionales.
+- `SIFEN_DLQ_NAME` queda disponible por contrato, pero Backend-05 no implementa DLQ funcional.
+
+### 11.7. Evidencia manual validada en TEST
+
+Se ejecutó el backend contra:
+
+```text
+Base de datos: sifen-async-bridge-test
+Worker: habilitado
+Cola: sifen_jobs
+```
+
+Configuración usada:
+
+```powershell
+$env:APP_NAME="sifen-async-bridge"
+$env:APP_ENV="test"
+$env:APP_HOST="127.0.0.1"
+$env:APP_PORT="8080"
+$env:RUST_LOG="info"
+$env:DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+$env:SIFEN_WORKER_ENABLED="true"
+$env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
+$env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
+
+cargo run
+```
+
+Resultado observado en logs:
+
+```text
+Worker SIFEN habilitado
+Worker SIFEN iniciado
+Mensaje leido desde sifen_jobs
+Factura transicionada correctamente por worker SIFEN
+Mensaje procesado correctamente por worker SIFEN
+```
+
+Facturas procesadas manualmente:
+
+| `msg_id` | `id_factura` | `trace_id` | Estado inicial | Estado final |
+| -------: | -----------: | ---------- | -------------- | ------------ |
+| `1` | `1` | `00000000-0000-5000-8000-000000000005` | `Recibida` | `EnProcesoFirma` |
+| `3` | `3` | `43494b49-cbaa-408a-a7b3-801da7eaab87` | `Recibida` | `EnProcesoFirma` |
+
+Validación de estados:
+
+```text
+id_factura = 1 -> EnProcesoFirma
+id_factura = 3 -> EnProcesoFirma
+```
+
+Validación de eventos:
+
+```text
+id_factura = 1 -> Recibida -> EnProcesoFirma -> worker_pgmq
+id_factura = 3 -> Recibida -> EnProcesoFirma -> worker_pgmq
+```
+
+Validación de cola:
+
+```text
+pgmq.q_sifen_jobs -> (0 rows)
+```
+
+Resultado:
+
+```text
+Lectura, transición, evento worker_pgmq y delete controlado validados correctamente.
+```
+
+### 11.8. Pruebas automatizadas de Backend-05
+
+Se incorporó la suite:
+
+```text
+tests/worker.rs
+tests/worker/sifen_worker_test.rs
+```
+
+Pruebas principales:
+
+| Prueba | Propósito |
+| ------ | --------- |
+| `process_once_result_processed_conserva_factura_y_mensaje` | Validar estructura de resultado procesado. |
+| `process_once_result_no_message_es_comparable` | Validar resultado sin mensajes. |
+| `process_once_result_skipped_permite_factura_opcional` | Validar resultado omitido controladamente. |
+| `process_once_mensaje_valido_transiciona_a_en_proceso_firma` | Validar flujo real contra TEST: insert, evento inicial, enqueue, `process_once`, transición, evento `worker_pgmq` y delete. |
+
+La prueba real contra DB se ejecuta solo cuando:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:TEST_DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+```
+
+Validación ejecutada:
+
+```powershell
+cargo test --test worker -- --nocapture
+```
+
+Resultado:
+
+```text
+running 4 tests
+test sifen_worker_test::process_once_result_no_message_es_comparable ... ok
+test sifen_worker_test::process_once_result_processed_conserva_factura_y_mensaje ... ok
+test sifen_worker_test::process_once_result_skipped_permite_factura_opcional ... ok
+test sifen_worker_test::process_once_mensaje_valido_transiciona_a_en_proceso_firma ... ok
+
+test result: ok. 4 passed; 0 failed
+```
+
+### 11.9. Validaciones de cierre Backend-05
+
+Validaciones ejecutadas:
+
+```powershell
+cargo fmt
+cargo test --test worker -- --nocapture
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+cargo fmt OK
+cargo fmt --check OK
+cargo clippy -- -D warnings OK
+cargo test --all-targets OK
+```
+
+Pruebas visibles:
+
+```text
+src/lib.rs               23 tests OK
+src/main.rs               0 tests OK
+tests/api.rs              3 tests OK
+tests/integration.rs      1 test OK
+tests/worker.rs           4 tests OK
+Total visible            31 tests OK
+```
+
+### 11.10. Archivos incorporados o modificados en Backend-05
+
+| Archivo | Cambio |
+| ------- | ------ |
+| `src/infrastructure/queue/pgmq_queue.rs` | Agrega lectura `read_one`, borrado `delete`, `PgmqMessage` y deserialización de payload. |
+| `src/lib.rs` | Expone el módulo `worker`. |
+| `src/main.rs` | Lanza el worker con `tokio::spawn` solo si `SIFEN_WORKER_ENABLED=true`. |
+| `src/worker/mod.rs` | Declara el módulo `sifen_worker`. |
+| `src/worker/sifen_worker.rs` | Implementa `SifenWorker`, `process_once`, `run_forever` y `ProcessOnceResult`. |
+| `tests/worker.rs` | Declara la suite raíz de pruebas del worker. |
+| `tests/worker/sifen_worker_test.rs` | Agrega pruebas unitarias y prueba real gated contra TEST. |
+| `README.md` | Documenta el cierre funcional de Backend-05. |
+
+### 11.11. Fuera de alcance preservado
+
+Backend-05 no implementa:
+
+- generación XML;
+- firma digital simulada;
+- carga de certificado `.p12` o `.pfx`;
+- envío HTTP al simulador SET/SIFEN;
+- transición `EnProcesoFirma` -> `Firmada`;
+- transición `Firmada` -> `EnviadaSET`;
+- estados finales `Aprobada`, `Rechazada` o `Error` como resultado del simulador;
+- backoff exponencial;
+- reintentos funcionales completos;
+- movimiento real a `sifen_dlq`;
+- simulador local;
+- limpieza destructiva de colas;
+- cambios al contrato PostgreSQL.
+
+---
+
+
+## 12. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03 y Backend-04.
-- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de Backend-04.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04 y Backend-05.
+- No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de fases backend.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
 - El endpoint `GET /ready` debe limitarse a validar de forma read-only el contrato mínimo aprobado en DB-06.
 - Backend-01, Backend-02 y Backend-03 no deben consumir, borrar, archivar, crear ni enviar mensajes en PGMQ.
 - Backend-04 solo puede enviar mensajes mediante `pgmq.send` hacia `sifen_jobs` dentro de la transacción de recepción.
-- Backend-04 no debe consumir mensajes como worker.
-- Backend-04 no debe crear colas físicas PGMQ.
+- Backend-05 puede leer y borrar mensajes de `sifen_jobs` únicamente mediante el worker autorizado.
+- Backend-05 no debe crear colas físicas PGMQ.
+- Backend-05 no debe implementar XML, firma, simulador, reintentos ni DLQ funcional.
 - Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
 - La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 12. Configuración de entorno
+## 13. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
@@ -940,13 +1288,33 @@ cargo run
 
 > No versionar credenciales reales. Ajustar usuario y contraseña localmente según el ambiente.
 
+Para ejecutar Backend-05 contra TEST con worker habilitado:
+
+```powershell
+$env:APP_NAME="sifen-async-bridge"
+$env:APP_ENV="test"
+$env:APP_HOST="127.0.0.1"
+$env:APP_PORT="8080"
+$env:RUST_LOG="info"
+$env:DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+$env:SIFEN_WORKER_ENABLED="true"
+$env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
+$env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
+
+cargo run
+```
+
+> Usar credenciales reales únicamente en variables de entorno locales no versionadas.
+
 ---
 
-## 13. Validaciones de cierre del backend
+## 14. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 13.1. Validaciones generales
+### 14.1. Validaciones generales
 
 ```powershell
 cargo fmt
@@ -956,7 +1324,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 13.2. Evidencia esperada de Backend-00
+### 14.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -970,7 +1338,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 13.3. Evidencia esperada de Backend-01
+### 14.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -986,7 +1354,7 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 13.4. Evidencia esperada de Backend-02
+### 14.4. Evidencia esperada de Backend-02
 
 ```text
 Backend-02:
@@ -1002,7 +1370,7 @@ Backend-02:
 - cargo test --all-targets OK.
 ```
 
-### 13.5. Evidencia esperada de Backend-03
+### 14.5. Evidencia esperada de Backend-03
 
 ```text
 Backend-03:
@@ -1024,7 +1392,7 @@ Backend-03:
 - validación manual GET /facturas/1/eventos OK.
 ```
 
-### 13.6. Evidencia esperada de Backend-04
+### 14.6. Evidencia esperada de Backend-04
 
 ```text
 Backend-04:
@@ -1046,7 +1414,32 @@ Backend-04:
 - cargo test --all-targets OK.
 ```
 
-### 13.7. Validación real contra DB-06 en TEST
+
+### 14.7. Evidencia esperada de Backend-05
+
+```text
+Backend-05:
+- PgmqQueue incorpora read_one y delete para consumo controlado desde sifen_jobs;
+- src/worker/sifen_worker.rs implementa SifenWorker;
+- process_once existe como unidad testeable sin depender del loop infinito;
+- main.rs lanza el worker con tokio::spawn solo si SIFEN_WORKER_ENABLED=true;
+- worker lee mensajes desde sifen_jobs;
+- worker carga factura por facturaId;
+- worker transiciona Recibida -> EnProcesoFirma usando FacturaStateService;
+- transición usa estado_esperado = Recibida;
+- evento worker_pgmq se registra en sifen.factura_eventos;
+- mensaje procesado se borra con pgmq.delete después del commit exitoso;
+- no se implementan XML, firma, simulador, reintentos ni DLQ funcional;
+- no se modifican database/migrations, database/verification, database/status, database/VERSION.md ni database/MIGRATION_RULES.md;
+- prueba manual contra TEST valida facturas en EnProcesoFirma, eventos worker_pgmq y cola sifen_jobs vacía;
+- tests/worker.rs ejecuta pruebas reales del worker;
+- cargo fmt OK;
+- cargo fmt --check OK;
+- cargo clippy -- -D warnings OK;
+- cargo test --all-targets OK.
+```
+
+### 14.8. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -1058,9 +1451,18 @@ $env:SIFEN_DLQ_NAME="sifen_dlq"
 cargo test --all-targets
 ```
 
+Para ejecutar específicamente la suite real de Backend-05:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:TEST_DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+
+cargo test --test worker -- --nocapture
+```
+
 > Esta validación debe ejecutarse únicamente en un ambiente local o de prueba preparado para verificar el contrato DB-06.
 
-### 13.8. Prueba manual de `POST /facturas` contra TEST
+### 14.9. Prueba manual de `POST /facturas` contra TEST
 
 Con el servidor iniciado contra TEST:
 
@@ -1096,7 +1498,7 @@ HTTP/1.1 202 Accepted
 
 ---
 
-## 14. Estado por fases
+## 15. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción |
 | ---------- | ------------- | --------------------------- | ----------- |
@@ -1112,28 +1514,29 @@ HTTP/1.1 202 Accepted
 | Backend-02 | Backend Rust  | Implementada                | Dominio y máquina de estados inicial. |
 | Backend-03 | Backend Rust  | Implementada                | API base de facturas e historial contra contrato DB-06. |
 | Backend-04 | Backend Rust  | Implementada                | PGMQ y encolado transaccional real de `POST /facturas`. |
+| Backend-05 | Backend Rust  | Implementada                | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado. |
 
 ---
 
-## 15. Próxima fase prevista del backend
+## 16. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-Después de Backend-04, la próxima fase prevista es Backend-05, orientada al worker asíncrono con Tokio para consumir mensajes desde `sifen_jobs`.
+Después de Backend-05, la próxima fase prevista es Backend-06, orientada a la generación XML y firma digital simulada.
 
-Backend-05 deberá ejecutarse mediante su Mini-SKILL correspondiente y sin adelantar XML, firma, simulador, reintentos ni DLQ fuera del alcance autorizado.
+Backend-06 deberá ejecutarse mediante su Mini-SKILL correspondiente y sin adelantar envío al simulador SET/SIFEN, reintentos ni DLQ funcional fuera del alcance autorizado.
 
 Reglas vigentes para la siguiente fase:
 
 - no modificar `database/migrations/` sin aprobación explícita;
 - no alterar el contrato DB-06 desde el backend;
-- no consumir mensajes PGMQ fuera del worker autorizado de Backend-05;
-- no adelantar XML, firma, simulador, reintentos ni DLQ sin fase aprobada;
+- no consumir mensajes PGMQ fuera de los flujos autorizados por fase;
+- no adelantar envío al simulador, reintentos ni DLQ sin fase aprobada;
 - cerrar cada fase con validaciones, evidencia y commit independiente.
 
 ---
 
-## 16. Criterios de seguridad del repositorio
+## 17. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -1143,7 +1546,7 @@ Reglas vigentes para la siguiente fase:
 
 ---
 
-## 17. Estado actual resumido
+## 18. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
@@ -1157,4 +1560,6 @@ La Fase Backend-03 incorpora la API base de facturas e historial, consumiendo `s
 
 La Fase Backend-04 habilita `POST /facturas` como flujo funcional real, ejecutando insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL. La fase valida HTTP 202 Accepted, existencia de factura, evento inicial, job PGMQ, coincidencia de traceId y rollback completo ante fallo de enqueue, sin modificar el contrato PostgreSQL ni consumir mensajes como worker.
 
-El proyecto queda preparado para continuar con Backend-05 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y sin adelantar fases posteriores.
+La Fase Backend-05 incorpora el worker asíncrono con Tokio para el consumo inicial de `sifen_jobs`. El worker lee un mensaje, carga la factura, valida el estado `Recibida`, transiciona a `EnProcesoFirma` mediante `FacturaStateService`, registra el evento `worker_pgmq` y borra el mensaje solo después del procesamiento exitoso. La fase valida manual y automatizadamente el flujo contra TEST, mantiene intacto el contrato PostgreSQL y no adelanta XML, firma, simulador, reintentos ni DLQ funcional.
+
+El proyecto queda preparado para continuar con Backend-06 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y sin adelantar fases posteriores.

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -26,13 +26,7 @@ impl PgmqQueue {
         tx: &mut Transaction<'_, Postgres>,
         payload: &FacturaJobPayload,
     ) -> Result<i64, AppError> {
-        if self.queue_name.trim().is_empty() {
-            return Err(AppError::queue_unavailable());
-        }
-
-        if self.queue_name != "sifen_jobs" {
-            return Err(AppError::queue_unavailable());
-        }
+        self.ensure_official_queue()?;
 
         let payload_json = payload.to_json_string()?;
 
@@ -49,6 +43,115 @@ impl PgmqQueue {
 
         Ok(msg_id)
     }
+
+    pub async fn read_one(
+        &self,
+        pool: &PgPool,
+        visibility_timeout_seconds: i32,
+    ) -> Result<Option<PgmqMessage<FacturaJobPayload>>, AppError> {
+        self.ensure_official_queue()?;
+
+        if visibility_timeout_seconds <= 0 {
+            return Err(AppError::queue_unavailable());
+        }
+
+        let row = sqlx::query(
+            r#"
+            SELECT
+                msg_id,
+                read_ct,
+                enqueued_at,
+                vt,
+                message::text AS message_json
+            FROM pgmq.read($1, $2, 1)
+            "#,
+        )
+        .bind(&self.queue_name)
+        .bind(visibility_timeout_seconds)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| AppError::queue_unavailable())?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+
+        let msg_id = row
+            .try_get::<i64, _>("msg_id")
+            .map_err(|_| AppError::queue_unavailable())?;
+
+        let read_ct = row
+            .try_get::<i32, _>("read_ct")
+            .map_err(|_| AppError::queue_unavailable())?;
+
+        let enqueued_at = row
+            .try_get::<DateTime<Utc>, _>("enqueued_at")
+            .map_err(|_| AppError::queue_unavailable())?;
+
+        let vt = row
+            .try_get::<DateTime<Utc>, _>("vt")
+            .map_err(|_| AppError::queue_unavailable())?;
+
+        let message_json = row
+            .try_get::<String, _>("message_json")
+            .map_err(|_| AppError::queue_unavailable())?;
+
+        let message = FacturaJobPayload::from_json_str(&message_json)?;
+
+        Ok(Some(PgmqMessage {
+            msg_id,
+            read_ct,
+            enqueued_at,
+            vt,
+            message,
+        }))
+    }
+
+    pub async fn delete(&self, pool: &PgPool, msg_id: i64) -> Result<(), AppError> {
+        self.ensure_official_queue()?;
+
+        if msg_id <= 0 {
+            return Err(AppError::queue_unavailable());
+        }
+
+        let deleted = sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT pgmq.delete($1, $2)
+            "#,
+        )
+        .bind(&self.queue_name)
+        .bind(msg_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| AppError::queue_unavailable())?;
+
+        if !deleted {
+            return Err(AppError::queue_unavailable());
+        }
+
+        Ok(())
+    }
+
+    fn ensure_official_queue(&self) -> Result<(), AppError> {
+        if self.queue_name.trim().is_empty() {
+            return Err(AppError::queue_unavailable());
+        }
+
+        if self.queue_name != "sifen_jobs" {
+            return Err(AppError::queue_unavailable());
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PgmqMessage<T> {
+    pub msg_id: i64,
+    pub read_ct: i32,
+    pub enqueued_at: DateTime<Utc>,
+    pub vt: DateTime<Utc>,
+    pub message: T,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,6 +176,14 @@ impl FacturaJobPayload {
     pub fn to_json_string(&self) -> Result<String, AppError> {
         serde_json::to_string(self).map_err(|_| {
             AppError::internal_with_message("No fue posible serializar el payload interno de cola.")
+        })
+    }
+
+    pub fn from_json_str(value: &str) -> Result<Self, AppError> {
+        serde_json::from_str(value).map_err(|_| {
+            AppError::internal_with_message(
+                "No fue posible deserializar el payload interno de cola.",
+            )
         })
     }
 
@@ -124,6 +235,25 @@ mod tests {
     }
 
     #[test]
+    fn factura_job_payload_debe_deserializarse_desde_json_camel_case() {
+        let json = r#"{
+            "facturaId": 1001,
+            "traceId": "550e8400-e29b-41d4-a716-446655440000",
+            "attempt": 0,
+            "createdAt": "2026-06-04T14:47:13.501756400Z"
+        }"#;
+
+        let payload = FacturaJobPayload::from_json_str(json).expect("payload debe deserializarse");
+
+        assert_eq!(payload.factura_id, 1001);
+        assert_eq!(payload.attempt, 0);
+        assert_eq!(
+            payload.trace_id,
+            Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").expect("trace_id valido")
+        );
+    }
+
+    #[test]
     fn factura_job_payload_no_debe_contener_secretos() {
         let trace_id =
             Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").expect("trace_id valido");
@@ -138,5 +268,25 @@ mod tests {
         let queue = PgmqQueue::new("sifen_jobs");
 
         assert_eq!(queue.queue_name(), "sifen_jobs");
+    }
+
+    #[test]
+    fn pgmq_message_debe_conservar_metadata_y_payload() {
+        let trace_id =
+            Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").expect("trace_id valido");
+        let payload = FacturaJobPayload::new(1001, trace_id);
+        let now = Utc::now();
+
+        let message = PgmqMessage {
+            msg_id: 10,
+            read_ct: 1,
+            enqueued_at: now,
+            vt: now,
+            message: payload.clone(),
+        };
+
+        assert_eq!(message.msg_id, 10);
+        assert_eq!(message.read_ct, 1);
+        assert_eq!(message.message, payload);
     }
 }
