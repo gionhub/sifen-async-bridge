@@ -12,16 +12,22 @@ use crate::{
     app::AppState,
     application::factura_service::FacturaService,
     error::AppError,
-    response::ApiResponse,
+    response::{new_trace_uuid, ApiResponse},
 };
 
 pub async fn post_factura(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     Json(payload): Json<CreateFacturaRequest>,
 ) -> Result<(StatusCode, Json<ApiResponse<CreateFacturaResponse>>), AppError> {
-    let response = FacturaService::preparar_recepcion_factura(payload).await?;
+    let trace_id = new_trace_uuid();
 
-    Ok((StatusCode::ACCEPTED, Json(ApiResponse::new(response))))
+    let response =
+        FacturaService::crear_factura(&state.pool, &state.queue, payload, trace_id).await?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(ApiResponse::new_with_trace_id(response, trace_id)),
+    ))
 }
 
 pub async fn get_factura(

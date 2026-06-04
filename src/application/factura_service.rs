@@ -1,4 +1,5 @@
 use sqlx::PgPool;
+use uuid::Uuid;
 use validator::Validate;
 
 use crate::api::dto::factura_dto::{
@@ -10,10 +11,61 @@ use crate::infrastructure::db::factura_evento_repository::{
     FacturaEventoRepository, FacturaEventoRow,
 };
 use crate::infrastructure::db::factura_repository::{FacturaRepository, FacturaRow};
+use crate::infrastructure::queue::pgmq_queue::{FacturaJobPayload, PgmqQueue};
 
 pub struct FacturaService;
 
 impl FacturaService {
+    pub async fn crear_factura(
+        pool: &PgPool,
+        queue: &PgmqQueue,
+        request: CreateFacturaRequest,
+        trace_id: Uuid,
+    ) -> Result<CreateFacturaResponse, AppError> {
+        request
+            .validate()
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        let mut tx = pool.begin().await.map_err(AppError::from)?;
+
+        let factura = FacturaRepository::insert_recibida(&mut tx, &request).await?;
+
+        FacturaEventoRepository::insert_evento_inicial_recibida(
+            &mut tx,
+            factura.id_factura,
+            "Factura recibida y registrada para procesamiento asincrono.",
+            trace_id,
+        )
+        .await?;
+
+        let payload = FacturaJobPayload::new(factura.id_factura, trace_id);
+
+        if payload.contains_forbidden_secret_markers() {
+            return Err(AppError::internal_with_message(
+                "El payload interno de cola contiene marcadores no permitidos.",
+            ));
+        }
+
+        let msg_id = queue.send_in_tx(&mut tx, &payload).await?;
+
+        tx.commit().await.map_err(AppError::from)?;
+
+        tracing::info!(
+            trace_id = %trace_id,
+            factura_id = factura.id_factura,
+            queue_name = queue.queue_name(),
+            msg_id = msg_id,
+            operation = "transactional_enqueue",
+            "Factura recibida y encolada transaccionalmente"
+        );
+
+        Ok(CreateFacturaResponse {
+            factura_id: Some(factura.id_factura),
+            estado: Some(factura.estado),
+            message: "Factura recibida para procesamiento asincrono.".to_string(),
+        })
+    }
+
     pub async fn preparar_recepcion_factura(
         request: CreateFacturaRequest,
     ) -> Result<CreateFacturaResponse, AppError> {

@@ -1,17 +1,26 @@
 use axum::Router;
 use sqlx::PgPool;
 
-use crate::{api::routes::api_routes, config::AppConfig};
+use crate::{
+    api::routes::api_routes, config::AppConfig, infrastructure::queue::pgmq_queue::PgmqQueue,
+};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub config: AppConfig,
+    pub queue: PgmqQueue,
 }
 
 impl AppState {
     pub fn new(pool: PgPool, config: AppConfig) -> Self {
-        Self { pool, config }
+        let queue = PgmqQueue::new(config.sifen_queue_name.clone());
+
+        Self {
+            pool,
+            config,
+            queue,
+        }
     }
 }
 
