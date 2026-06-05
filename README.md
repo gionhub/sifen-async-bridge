@@ -1,45 +1,912 @@
-# sifen-async-bridge
+<a id="readme-top"></a>
 
-Proyecto `sifen-async-bridge` para construir un puente asíncrono de integración orientado a facturación electrónica simulada tipo SIFEN, con contrato PostgreSQL cerrado y backend Rust en implementación progresiva.
+<div align="center">
 
-El proyecto se desarrolla por fases controladas. La base de datos ya fue cerrada documental y técnicamente hasta DB-06, y el backend Rust avanza consumiendo ese contrato existente sin modificarlo.
+[![Rust](https://img.shields.io/badge/Rust-2024-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Axum](https://img.shields.io/badge/Axum-HTTP-854a9c?style=for-the-badge)](https://github.com/tokio-rs/axum)
+[![Tokio](https://img.shields.io/badge/Tokio-Async-5f4b8b?style=for-the-badge)](https://tokio.rs/)
+[![SQLx](https://img.shields.io/badge/SQLx-PostgreSQL-336791?style=for-the-badge)](https://github.com/launchbadge/sqlx)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.x-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![PGMQ](https://img.shields.io/badge/PGMQ-Queues-0b7285?style=for-the-badge)](https://github.com/tembo-io/pgmq)
+[![License](https://img.shields.io/badge/license-pending-lightgrey?style=for-the-badge)](#license)
+
+<p align="center">
+  <img
+    src="assets/rust_repo.png"
+    alt="Rust backend visual banner"
+    width="720"
+  />
+</p>
+
+<h1 align="center">sifen-async-bridge</h1>
+
+<p align="center">
+  Backend profesional en Rust para integración asíncrona de facturación electrónica simulada tipo SIFEN, con contrato PostgreSQL cerrado, colas PGMQ, worker Tokio, simulador local SET/SIFEN, trazabilidad con <code>traceId</code>, retry técnico y DLQ funcional.
+  <br />
+  <a href="#usage"><strong>Explorar endpoints »</strong></a>
+  ·
+  <a href="#getting-started"><strong>Ejecutar localmente »</strong></a>
+  ·
+  <a href="#validation"><strong>Ver pruebas »</strong></a>
+  ·
+  <a href="#roadmap"><strong>Ver roadmap »</strong></a>
+</p>
+
+</div>
+
+---
+
+<details>
+<summary><strong>Tabla de contenidos</strong></summary>
+
+- [About The Project](#about-the-project)
+- [Built With](#built-with)
+  - [Dependencias principales](#dependencias-principales)
+- [Estado actual](#estado-actual)
+- [Arquitectura del repositorio](#arquitectura-del-repositorio)
+  - [Responsabilidades principales](#responsabilidades-principales)
+- [Getting Started](#getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Installation](#installation)
+  - [Environment Variables](#environment-variables)
+  - [Database Setup](#database-setup)
+  - [Run Locally](#run-locally)
+- [Usage](#usage)
+  - [Endpoints de la API](#endpoints-de-la-api)
+  - [Probar `/health`](#probar-health)
+  - [Probar `/ready`](#probar-ready)
+  - [Probar `POST /facturas`](#probar-post-facturas)
+  - [Probar `GET /facturas/{id_factura}`](#probar-get-facturasid_factura)
+  - [Probar historial de eventos](#probar-historial-de-eventos)
+  - [Ejecutar simulador local SET/SIFEN](#ejecutar-simulador-local-setsifen)
+  - [Formato estándar de respuesta exitosa](#formato-estándar-de-respuesta-exitosa)
+  - [Formato estándar de respuesta de error](#formato-estándar-de-respuesta-de-error)
+- [Security Factors](#security-factors)
+  - [Reglas vigentes](#reglas-vigentes)
+  - [Contrato PostgreSQL como fuente de verdad](#contrato-postgresql-como-fuente-de-verdad)
+- [Validation](#validation)
+  - [Validaciones Rust](#validaciones-rust)
+  - [Suite visible de pruebas](#suite-visible-de-pruebas)
+  - [Validaciones HTTP y SQL](#validaciones-http-y-sql)
+  - [Flujos funcionales validados](#flujos-funcionales-validados)
+- [Alcance no implementado](#alcance-no-implementado)
+- [Roadmap](#roadmap)
+  - [Estado por fases](#estado-por-fases)
+  - [Fase de Cierre Completada](#fase-de-cierre-completada)
+- [Documentación técnica detallada por fases](#documentación-técnica-detallada-por-fases)
+- [4. Contrato PostgreSQL](#4-contrato-postgresql)
+  - [4.1. Propósito de la base de datos](#41-propósito-de-la-base-de-datos)
+  - [4.2. Bases locales](#42-bases-locales)
+  - [4.3. Estructura documental de base de datos](#43-estructura-documental-de-base-de-datos)
+  - [4.4. Responsabilidad por carpeta](#44-responsabilidad-por-carpeta)
+  - [4.5. Reglas obligatorias de base de datos](#45-reglas-obligatorias-de-base-de-datos)
+  - [4.6. Bootstrap inicial de base de datos](#46-bootstrap-inicial-de-base-de-datos)
+  - [4.7. DB-06 — Evidencia final y cierre del contrato PostgreSQL](#47-db-06--evidencia-final-y-cierre-del-contrato-postgresql)
+- [5. Backend Rust](#5-backend-rust)
+- [6. Backend Fase 00 — Git y estructura base Rust](#6-backend-fase-00--git-y-estructura-base-rust)
+  - [6.1. Alcance implementado](#61-alcance-implementado)
+  - [6.2. Fuera de alcance en Backend-00](#62-fuera-de-alcance-en-backend-00)
+  - [6.3. Estructura base esperada del repositorio](#63-estructura-base-esperada-del-repositorio)
+- [7. Backend Fase 01 — Configuración, PostgreSQL, `/health` y `/ready`](#7-backend-fase-01--configuración-postgresql-health-y-ready)
+  - [7.1. Alcance implementado](#71-alcance-implementado)
+  - [7.2. Reglas preservadas](#72-reglas-preservadas)
+  - [7.3. Variables principales](#73-variables-principales)
+  - [7.4. Ejecutar servidor](#74-ejecutar-servidor)
+  - [7.5. Probar endpoints](#75-probar-endpoints)
+  - [7.6. Validaciones de cierre](#76-validaciones-de-cierre)
+  - [7.7. Validación real contra DB-06 en TEST](#77-validación-real-contra-db-06-en-test)
+  - [7.8. Estado esperado](#78-estado-esperado)
+- [8. Backend Fase 02 — Dominio y máquina de estados](#8-backend-fase-02--dominio-y-máquina-de-estados)
+  - [8.1. Alcance implementado](#81-alcance-implementado)
+  - [8.2. Ajuste de dependencias en `Cargo.toml`](#82-ajuste-de-dependencias-en-cargotoml)
+  - [8.3. Conexión del módulo de dominio](#83-conexión-del-módulo-de-dominio)
+  - [8.4. Reglas preservadas durante Backend-02](#84-reglas-preservadas-durante-backend-02)
+  - [8.5. Validaciones de cierre](#85-validaciones-de-cierre)
+  - [8.6. Estado esperado](#86-estado-esperado)
+- [9. Backend Fase 03 — API base de facturas e historial](#9-backend-fase-03--api-base-de-facturas-e-historial)
+  - [9.1. Alcance implementado](#91-alcance-implementado)
+  - [9.2. Reglas críticas preservadas](#92-reglas-críticas-preservadas)
+  - [9.3. Endpoints incorporados](#93-endpoints-incorporados)
+  - [9.4. Alineación con el contrato PostgreSQL](#94-alineación-con-el-contrato-postgresql)
+  - [9.5. Protección de transiciones de estado](#95-protección-de-transiciones-de-estado)
+  - [9.6. Dependencia agregada](#96-dependencia-agregada)
+  - [9.7. Validaciones de cierre](#97-validaciones-de-cierre)
+  - [9.8. Validación manual de endpoints](#98-validación-manual-de-endpoints)
+  - [9.9. Commits de cierre Backend-03](#99-commits-de-cierre-backend-03)
+  - [9.10. Estado esperado](#910-estado-esperado)
+- [10. Backend Fase 04 — PGMQ y encolado transaccional](#10-backend-fase-04--pgmq-y-encolado-transaccional)
+  - [10.1. Alcance implementado](#101-alcance-implementado)
+  - [10.2. Flujo transaccional implementado](#102-flujo-transaccional-implementado)
+  - [10.3. Adapter PGMQ](#103-adapter-pgmq)
+  - [10.4. Payload oficial del job](#104-payload-oficial-del-job)
+  - [10.5. Respuesta HTTP esperada](#105-respuesta-http-esperada)
+  - [10.6. Evidencia funcional validada en TEST](#106-evidencia-funcional-validada-en-test)
+  - [10.7. Evidencia de rollback ante fallo de enqueue](#107-evidencia-de-rollback-ante-fallo-de-enqueue)
+  - [10.8. Fuera de alcance preservado](#108-fuera-de-alcance-preservado)
+  - [10.9. Validaciones de cierre Backend-04](#109-validaciones-de-cierre-backend-04)
+  - [10.10. Archivos incorporados o modificados en Backend-04](#1010-archivos-incorporados-o-modificados-en-backend-04)
+- [11. Backend Fase 05 — Worker asíncrono con Tokio](#11-backend-fase-05--worker-asíncrono-con-tokio)
+  - [11.1. Alcance implementado](#111-alcance-implementado)
+  - [11.2. Flujo funcional implementado](#112-flujo-funcional-implementado)
+  - [11.3. Adapter PGMQ ampliado](#113-adapter-pgmq-ampliado)
+  - [11.4. Worker Tokio](#114-worker-tokio)
+  - [11.5. Integración en `main.rs`](#115-integración-en-mainrs)
+  - [11.6. Variables de entorno de Backend-05](#116-variables-de-entorno-de-backend-05)
+  - [11.7. Evidencia manual validada en TEST](#117-evidencia-manual-validada-en-test)
+  - [11.8. Pruebas automatizadas de Backend-05](#118-pruebas-automatizadas-de-backend-05)
+  - [11.9. Validaciones de cierre Backend-05](#119-validaciones-de-cierre-backend-05)
+  - [11.10. Archivos incorporados o modificados en Backend-05](#1110-archivos-incorporados-o-modificados-en-backend-05)
+  - [11.11. Fuera de alcance preservado](#1111-fuera-de-alcance-preservado)
+- [12. Backend Fase 06 — XML y firma digital simulada](#12-backend-fase-06--xml-y-firma-digital-simulada)
+  - [12.1. Alcance implementado](#121-alcance-implementado)
+  - [12.2. Flujo funcional implementado](#122-flujo-funcional-implementado)
+  - [12.3. XML simulado](#123-xml-simulado)
+  - [12.4. Firma digital simulada](#124-firma-digital-simulada)
+  - [12.5. Variables de entorno de Backend-06](#125-variables-de-entorno-de-backend-06)
+  - [12.6. Protección de certificados y secretos](#126-protección-de-certificados-y-secretos)
+  - [12.7. Repositories ampliados](#127-repositories-ampliados)
+  - [12.8. Pruebas automatizadas de Backend-06](#128-pruebas-automatizadas-de-backend-06)
+  - [12.9. Validación real contra TEST](#129-validación-real-contra-test)
+  - [12.10. Evidencia manual validada en TEST](#1210-evidencia-manual-validada-en-test)
+  - [12.11. Validaciones de cierre Backend-06](#1211-validaciones-de-cierre-backend-06)
+  - [12.12. Archivos incorporados o modificados en Backend-06](#1212-archivos-incorporados-o-modificados-en-backend-06)
+  - [12.13. Fuera de alcance preservado](#1213-fuera-de-alcance-preservado)
+- [13. Backend Fase 07 — Simulador SET/SIFEN, cliente HTTP, resiliencia y DLQ](#13-backend-fase-07--simulador-setsifen-cliente-http-resiliencia-y-dlq)
+  - [13.1. Alcance implementado](#131-alcance-implementado)
+  - [13.2. Flujo funcional implementado](#132-flujo-funcional-implementado)
+  - [13.3. Simulador local SET/SIFEN](#133-simulador-local-setsifen)
+  - [13.4. Cliente HTTP del simulador](#134-cliente-http-del-simulador)
+  - [13.5. Variables de entorno de Backend-07](#135-variables-de-entorno-de-backend-07)
+  - [13.6. Mapeo de respuestas del simulador](#136-mapeo-de-respuestas-del-simulador)
+  - [13.7. Retry técnico y backoff](#137-retry-técnico-y-backoff)
+  - [13.8. DLQ funcional](#138-dlq-funcional)
+  - [13.9. Evidencia funcional validada en TEST](#139-evidencia-funcional-validada-en-test)
+    - [Caso `200 -> Aprobada`](#caso-200---aprobada)
+    - [Caso `400/422 -> Rechazada sin DLQ`](#caso-400422---rechazada-sin-dlq)
+    - [Caso `500 -> retry_handler + reencolado`](#caso-500---retry_handler--reencolado)
+    - [Caso `500 -> Error + DLQ al superar intentos`](#caso-500---error--dlq-al-superar-intentos)
+  - [13.10. Pruebas automatizadas de Backend-07](#1310-pruebas-automatizadas-de-backend-07)
+  - [13.11. Archivos incorporados o modificados en Backend-07](#1311-archivos-incorporados-o-modificados-en-backend-07)
+  - [13.12. Fuera de alcance preservado](#1312-fuera-de-alcance-preservado)
+  - [13.13. Validaciones de cierre Backend-07](#1313-validaciones-de-cierre-backend-07)
+- [14. Backend Fase 08 — QA local y evidencias técnicas](#14-backend-fase-08--qa-local-y-evidencias-técnicas)
+  - [14.1. Alcance implementado](#141-alcance-implementado)
+  - [14.2. Documentos de evidencia generados](#142-documentos-de-evidencia-generados)
+  - [14.3. Validaciones cargo ejecutadas](#143-validaciones-cargo-ejecutadas)
+  - [14.4. Revisión de seguridad](#144-revisión-de-seguridad)
+  - [14.5. Flujo feliz validado — `Aprobada`](#145-flujo-feliz-validado--aprobada)
+  - [14.6. Rechazo funcional validado — `Rechazada`](#146-rechazo-funcional-validado--rechazada)
+  - [14.7. Fallo técnico definitivo validado — `Error + sifen_dlq`](#147-fallo-técnico-definitivo-validado--error--sifen_dlq)
+  - [14.8. Logs técnicos relevantes](#148-logs-técnicos-relevantes)
+  - [14.9. Fuera de alcance preservado](#149-fuera-de-alcance-preservado)
+  - [14.10. Validaciones de cierre Backend-08](#1410-validaciones-de-cierre-backend-08)
+- [15. Reglas de integración entre BD y Backend](#15-reglas-de-integración-entre-bd-y-backend)
+- [16. Configuración de entorno](#16-configuración-de-entorno)
+- [17. Validaciones de cierre del backend](#17-validaciones-de-cierre-del-backend)
+  - [17.1. Validaciones generales](#171-validaciones-generales)
+  - [17.2. Evidencia esperada de Backend-00](#172-evidencia-esperada-de-backend-00)
+  - [17.3. Evidencia esperada de Backend-01](#173-evidencia-esperada-de-backend-01)
+  - [17.4. Evidencia esperada de Backend-02](#174-evidencia-esperada-de-backend-02)
+  - [17.5. Evidencia esperada de Backend-03](#175-evidencia-esperada-de-backend-03)
+  - [17.6. Evidencia esperada de Backend-04](#176-evidencia-esperada-de-backend-04)
+  - [17.7. Evidencia esperada de Backend-05](#177-evidencia-esperada-de-backend-05)
+  - [17.8. Evidencia esperada de Backend-06](#178-evidencia-esperada-de-backend-06)
+  - [17.9. Evidencia esperada de Backend-07](#179-evidencia-esperada-de-backend-07)
+  - [17.10. Validación real contra DB-06 en TEST](#1710-validación-real-contra-db-06-en-test)
+  - [17.11. Prueba manual de `POST /facturas` contra TEST](#1711-prueba-manual-de-post-facturas-contra-test)
+- [18. Estado por fases](#18-estado-por-fases)
+- [19. Cierre documental y estado final del backend](#19-cierre-documental-y-estado-final-del-backend)
+- [20. Criterios de seguridad del repositorio](#20-criterios-de-seguridad-del-repositorio)
+- [21. Estado actual resumido](#21-estado-actual-resumido)
+- [License](#license)
+- [Contact](#contact)
+- [Conclusión técnica](#conclusión-técnica)
+
+</details>
 
 ---
 
-## 1. Propósito general
+## About The Project
 
-El propósito del proyecto es implementar una solución backend en Rust que consuma un contrato PostgreSQL previamente definido para gestionar el flujo asíncrono de facturas, eventos, colas técnicas y procesos asociados al simulador SIFEN.
+**sifen-async-bridge** es un backend incremental diseñado como entregable técnico profesional para demostrar integración asíncrona, resiliencia operativa y control de estados en un flujo de facturación electrónica simulada tipo SIFEN.
 
-La base de datos funciona como contrato físico y fuente de verdad para el backend. El backend Rust debe respetar ese contrato mediante SQLx, sin reconstruir, corregir ni reemplazar la estructura ya aprobada.
+El proyecto parte de una regla central: la base de datos PostgreSQL ya cerrada hasta **DB-06** es el contrato físico y la fuente de verdad. El backend Rust consume ese contrato mediante SQLx, sin reconstruirlo, corregirlo ni reemplazarlo desde código.
+
+La solución implementa una API y un worker asíncrono orientados a estas necesidades principales:
+
+- Recibir facturas mediante `POST /facturas` y responder `202 Accepted` cuando la recepción, el evento inicial y el encolado transaccional son exitosos.
+- Consultar facturas e historial de eventos mediante endpoints HTTP controlados.
+- Procesar mensajes desde `sifen_jobs` con un worker Tokio.
+- Generar XML simulado y firma digital simulada tipo `XAdES-BES-SIMULADA`.
+- Enviar XML firmado a un simulador local SET/SIFEN.
+- Manejar respuestas `200`, `400/422`, `500` y timeout con reglas diferenciadas.
+- Reintentar fallos técnicos con backoff y enviar a `sifen_dlq` al superar el máximo permitido.
+- Preservar trazabilidad con `traceId` desde la recepción HTTP hasta eventos, cola principal y DLQ.
+- Mantener evidencia técnica, validaciones `cargo`, pruebas automatizadas y pruebas manuales HTTP/SQL.
+
+A diferencia de un ejemplo básico de API, este proyecto fue construido por fases estrictas de ingeniería:
+
+- **Contrato de base de datos cerrado:** el backend no modifica migraciones ni crea objetos propios en `public`.
+- **Transacciones seguras:** `POST /facturas` realiza insert de factura, evento inicial y `pgmq.send` dentro de una misma transacción.
+- **Máquina de estados:** los cambios de estado pasan por `FacturaStateService`, usando estado esperado y validación de `rows_affected`.
+- **Worker testeable:** `SifenWorker::process_once` permite probar el procesamiento sin depender de un loop infinito.
+- **Resiliencia controlada:** los rechazos funcionales no se reintentan; los fallos técnicos sí usan retry, backoff y DLQ.
+- **QA documentado:** Backend-08 consolida pruebas automatizadas, evidencias HTTP, evidencias SQL y dictamen de cierre.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Built With
+
+| Tecnología             | Uso en el proyecto                                               |
+| ---------------------- | ---------------------------------------------------------------- |
+| **Rust 2024**          | Lenguaje principal del backend.                                  |
+| **Axum**               | Framework HTTP para rutas, handlers y respuestas JSON.           |
+| **Tokio**              | Runtime asíncrono para servidor HTTP y worker.                   |
+| **SQLx**               | Acceso a PostgreSQL mediante consultas parametrizadas.           |
+| **PostgreSQL 18.x**    | Base de datos relacional y contrato físico del proyecto.         |
+| **PGMQ**               | Cola principal `sifen_jobs` y cola de errores `sifen_dlq`.       |
+| **Reqwest**            | Cliente HTTP para comunicación con el simulador local SET/SIFEN. |
+| **Serde / serde_json** | Serialización y deserialización de DTOs y payloads de cola.      |
+| **UUID**               | Generación y correlación de `traceId`.                           |
+| **chrono**             | Manejo de fechas y timestamps.                                   |
+| **rust_decimal**       | Manejo de montos monetarios.                                     |
+| **quick-xml**          | Generación determinística de XML simulado.                       |
+| **sha2 / hex**         | Marca técnica verificable para firma digital simulada.           |
+| **validator**          | Validación estructural de DTOs de entrada.                       |
+| **thiserror / anyhow** | Modelo controlado de errores.                                    |
+| **tracing**            | Logging técnico y trazabilidad interna.                          |
+| **dotenvy**            | Carga local de variables de entorno.                             |
+
+### Dependencias principales
+
+Dependencias y crates principales consolidados durante las fases implementadas:
+
+| Crate                  | Propósito                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `axum`                 | Servidor HTTP, rutas y handlers.                                                    |
+| `tokio`                | Runtime asíncrono y ejecución del worker.                                           |
+| `sqlx`                 | Acceso a PostgreSQL con soporte para `postgres`, `chrono`, `uuid` y `rust_decimal`. |
+| `serde` / `serde_json` | Serialización de DTOs, respuestas y payloads PGMQ.                                  |
+| `uuid`                 | Generación de `traceId` y correlación técnica.                                      |
+| `chrono`               | Fechas, timestamps y campos temporales.                                             |
+| `rust_decimal`         | Montos monetarios de facturas.                                                      |
+| `validator`            | Validación estructural de DTOs HTTP.                                                |
+| `reqwest`              | Cliente HTTP del simulador SET/SIFEN con `json` y `rustls-tls`.                     |
+| `quick-xml`            | Construcción de XML simulado determinístico.                                        |
+| `sha2` / `hex`         | Marca técnica de firma digital simulada.                                            |
+| `tempfile`             | Soporte de pruebas locales.                                                         |
+| `thiserror` / `anyhow` | Errores controlados de aplicación e infraestructura.                                |
+| `tracing`              | Logging técnico y trazabilidad interna.                                             |
+| `dotenvy`              | Carga local de variables de entorno.                                                |
+
+> Nota: las versiones exactas deben validarse contra el `Cargo.toml` real del repositorio. Esta sección documenta el conjunto funcional de dependencias, sin sustituir el archivo de dependencias del proyecto.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
 
 ---
 
-## 2. Estado general del proyecto
+## Estado actual
 
-| Componente               | Estado                            | Observación |
-| ------------------------ | --------------------------------- | ----------- |
-| Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust. |
-| Backend Rust             | Implementado hasta Backend-08     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API de facturas, historial, encolado transaccional, worker Tokio, XML, firma simulada, simulador local SET/SIFEN, cliente HTTP, estados `Aprobada`/`Rechazada`/`Error`, retry, backoff, DLQ funcional y QA local con evidencias técnicas consolidadas. |
-| Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante las fases backend. |
-| Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `cargo fmt --check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`. |
+Estado del proyecto: **Backend implementado hasta Backend-08 — QA local y evidencias técnicas consolidadas**.
+
+El contrato PostgreSQL del proyecto se encuentra cerrado hasta **DB-06**. El backend Rust se encuentra implementado hasta **Backend-08**, incluyendo recepción HTTP, encolado transaccional, worker Tokio, XML, firma simulada, simulador SET/SIFEN, cliente HTTP, retry, backoff, DLQ y evidencias de QA.
+
+Resumen funcional confirmado:
+
+- `GET /health` valida que el proceso HTTP está vivo, sin consultar PostgreSQL.
+- `GET /ready` valida de forma read-only el contrato mínimo aprobado en DB-06.
+- `POST /facturas` ejecuta insert de factura, evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción.
+- `GET /facturas/{id_factura}` consulta una factura existente.
+- `GET /facturas/{id_factura}/eventos` consulta su historial cronológico.
+- El worker consume mensajes desde `sifen_jobs`, procesa estados, registra eventos y borra mensajes únicamente tras éxito controlado.
+- El XML simulado y la firma simulada se persisten en `sifen.facturas`.
+- El simulador local SET/SIFEN permite validar respuestas `success`, `reject`, `reject400`, `error` y `timeout`.
+- Los rechazos funcionales `400/422` finalizan en `Rechazada` sin retry ni DLQ.
+- Los fallos técnicos `500`, timeout o conexión fallida activan retry/backoff y DLQ al superar `SIFEN_MAX_RETRIES`.
+- Backend-08 confirma 60 pruebas visibles OK y evidencia funcional para `Aprobada`, `Rechazada` y `Error + sifen_dlq`.
+- Los archivos protegidos de `database/` se preservan sin modificaciones durante las fases backend.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Arquitectura del repositorio
+
+Estructura principal esperada del repositorio:
+
+```text
+sifen-async-bridge/
+|
+|-- .env.example
+|-- .gitignore
+|-- README.md
+|-- Cargo.toml
+|-- Cargo.lock
+|
+|-- assets/
+|   |-- rust_repo.png
+|
+|-- certs/
+|   |-- .gitkeep
+|
+|-- database/
+|   |-- README.md
+|   |-- VERSION.md
+|   |-- MIGRATION_RULES.md
+|   |-- bootstrap/
+|   |-- migrations/
+|   |-- seeds/
+|   |-- verification/
+|   |-- status/
+|   |-- backups/
+|
+|-- docs/
+|   |-- evidencias/
+|       |-- QA_LOCAL_BACKEND_08.md
+|       |-- HTTP_EVIDENCE_BACKEND_08.md
+|       |-- SQL_EVIDENCE_BACKEND_08.md
+|       |-- TEST_SUMMARY_BACKEND_08.md
+|
+|-- src/
+|   |-- api/
+|   |-- application/
+|   |-- domain/
+|   |-- infrastructure/
+|   |   |-- queue/
+|   |   |-- signer/
+|   |   |-- xml/
+|   |-- worker/
+|   |-- app.rs
+|   |-- config.rs
+|   |-- error.rs
+|   |-- lib.rs
+|   |-- main.rs
+|   |-- response.rs
+|
+|-- tests/
+    |-- api.rs
+    |-- integration.rs
+    |-- queue.rs
+    |-- simulator.rs
+    |-- worker.rs
+    |-- api/
+    |-- common/
+    |-- e2e/
+    |-- integration/
+    |-- queue/
+    |-- simulator/
+    |-- worker/
+```
+
+### Responsabilidades principales
+
+| Ruta / módulo                | Responsabilidad                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| `src/main.rs`                | Punto de entrada, arranque HTTP y activación opcional del worker.              |
+| `src/app.rs`                 | Construcción del router y estado compartido `AppState`.                        |
+| `src/config.rs`              | Carga y validación de variables de entorno.                                    |
+| `src/error.rs`               | Modelo central de errores públicos y sanitizados.                              |
+| `src/response.rs`            | Respuestas estándar y generación/correlación de `traceId`.                     |
+| `src/api/`                   | Rutas, DTOs y handlers HTTP.                                                   |
+| `src/application/`           | Servicios de aplicación, recepción de facturas y transiciones.                 |
+| `src/domain/`                | Reglas de negocio, estados y máquina de transiciones.                          |
+| `src/infrastructure/queue/`  | Adapter PGMQ, payloads y operaciones autorizadas sobre colas.                  |
+| `src/infrastructure/xml/`    | Generación de XML simulado.                                                    |
+| `src/infrastructure/signer/` | Firma digital simulada.                                                        |
+| `src/worker/`                | Worker Tokio, `process_once` y procesamiento continuo.                         |
+| `database/`                  | Contrato PostgreSQL aprobado, migraciones, verificaciones y estado documental. |
+| `docs/evidencias/`           | Evidencias QA, HTTP, SQL y resumen de pruebas Backend-08.                      |
+| `tests/`                     | Pruebas automatizadas por API, integración, cola, simulador y worker.          |
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
 
 ---
 
-## 3. Stack técnico previsto
+## Getting Started
 
-| Capa                       | Tecnología   |
-| -------------------------- | ------------ |
-| Lenguaje backend           | Rust         |
-| Framework HTTP             | Axum         |
-| Runtime asíncrono          | Tokio        |
-| Acceso a datos             | SQLx         |
-| Base de datos              | PostgreSQL   |
-| Extensión de colas         | PGMQ         |
-| Schema oficial del dominio | `sifen`      |
-| Cola principal             | `sifen_jobs` |
-| Cola de errores            | `sifen_dlq`  |
+Esta sección resume cómo levantar el proyecto localmente desde cero, respetando el contrato PostgreSQL ya aprobado.
+
+### Prerequisites
+
+Antes de ejecutar el backend, se requiere:
+
+- Rust toolchain instalado.
+- PostgreSQL 18.x disponible localmente.
+- Extensión PGMQ instalada y colas oficiales ya creadas por los scripts aprobados.
+- Bases locales `sifen-async-bridge` y `sifen-async-bridge-test` creadas.
+- PowerShell, terminal integrada de VS Code o consola equivalente.
+- Git instalado si se desea versionar localmente el proyecto.
+
+Verificar Rust:
+
+```powershell
+rustc --version
+cargo --version
+```
+
+Verificar PostgreSQL en Windows, ajustando la ruta si corresponde:
+
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" --version
+```
+
+Verificar Git:
+
+```powershell
+git --version
+```
+
+### Installation
+
+1. Ubicarse en la carpeta del proyecto:
+
+```powershell
+cd C:\Proyectos\sifen-async-bridge
+```
+
+2. Copiar el archivo de variables de entorno:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+3. Editar `.env` con los valores locales reales.
+
+4. Validar compilación:
+
+```powershell
+cargo check
+```
+
+### Environment Variables
+
+Variables principales esperadas:
+
+```env
+APP_NAME=sifen-async-bridge
+APP_ENV=local
+APP_HOST=127.0.0.1
+APP_PORT=8080
+DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge
+TEST_DATABASE_URL=postgres://usuario:password@localhost:5432/sifen-async-bridge-test
+SIFEN_QUEUE_NAME=sifen_jobs
+SIFEN_DLQ_NAME=sifen_dlq
+SIFEN_WORKER_ENABLED=false
+SIFEN_WORKER_POLL_INTERVAL_SECONDS=5
+SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS=30
+SIFEN_MAX_RETRIES=5
+SIFEN_CERT_PATH=./certs/certificado_prueba.p12
+SIFEN_CERT_PASSWORD=changeit
+SIFEN_SIMULATOR_URL=http://127.0.0.1:9090/recepcion
+SIFEN_SIMULATOR_TIMEOUT_SECONDS=10
+SIFEN_SIMULATOR_HOST=127.0.0.1
+SIFEN_SIMULATOR_PORT=9090
+SIFEN_SIMULATOR_MODE=success
+RUST_LOG=info
+```
+
+Notas de seguridad:
+
+- `.env` no debe versionarse.
+- `.env.example` sí debe permanecer versionado, pero sin secretos reales.
+- `DATABASE_URL`, contraseñas, certificados, tokens y llaves privadas no deben exponerse en documentación pública.
+- `SIFEN_CERT_PASSWORD=changeit` es únicamente un valor de prueba local.
+
+### Database Setup
+
+Crear bases locales desde una conexión administrativa:
+
+```powershell
+psql -d postgres -f database/bootstrap/000_create_databases.sql
+```
+
+Verificar bases:
+
+```sql
+SELECT datname
+FROM pg_database
+WHERE datname IN ('sifen-async-bridge', 'sifen-async-bridge-test')
+ORDER BY datname;
+```
+
+El contrato aprobado debe conservar:
+
+- schema oficial `sifen`;
+- tablas `sifen.facturas` y `sifen.factura_eventos`;
+- colas oficiales `sifen_jobs` y `sifen_dlq`;
+- índices, constraints y verificaciones de DB-00 a DB-06;
+- ausencia de objetos propios del dominio en `public`.
+
+### Run Locally
+
+Ejecutar backend sin worker:
+
+```powershell
+cargo run --bin sifen-async-bridge
+```
+
+Ejecutar simulador local SET/SIFEN en otra terminal:
+
+```powershell
+$env:SIFEN_SIMULATOR_HOST="127.0.0.1"
+$env:SIFEN_SIMULATOR_PORT="9090"
+$env:SIFEN_SIMULATOR_MODE="success"
+
+cargo run --bin sifen_simulator
+```
+
+Ejecutar backend con worker habilitado:
+
+```powershell
+$env:SIFEN_WORKER_ENABLED="true"
+$env:SIFEN_SIMULATOR_URL="http://127.0.0.1:9090/recepcion"
+
+cargo run --bin sifen-async-bridge
+```
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
 
 ---
+
+## Usage
+
+### Endpoints de la API
+
+| Método | Endpoint                         | Propósito                                                           | Depende de PostgreSQL |       Usa PGMQ        | Trazabilidad |
+| :----- | :------------------------------- | :------------------------------------------------------------------ | :-------------------: | :-------------------: | :----------: |
+| `GET`  | `/health`                        | Confirma que el proceso HTTP está vivo.                             |          No           |          No           |      Sí      |
+| `GET`  | `/ready`                         | Valida de forma read-only el contrato DB-06.                        |          Sí           | Sí, solo verificación |      Sí      |
+| `POST` | `/facturas`                      | Recibe factura, registra evento inicial y encola job transaccional. |          Sí           |          Sí           |      Sí      |
+| `GET`  | `/facturas/{id_factura}`         | Consulta una factura por identificador.                             |          Sí           |          No           |      Sí      |
+| `GET`  | `/facturas/{id_factura}/eventos` | Consulta el historial de eventos de una factura.                    |          Sí           |          No           |      Sí      |
+
+No existen endpoints productivos de integración real con SET/SIFEN en esta versión. El envío externo está simulado mediante un binario local controlado.
+
+### Probar `/health`
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/health
+```
+
+Resultado esperado:
+
+```text
+HTTP/1.1 200 OK
+```
+
+### Probar `/ready`
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/ready
+```
+
+Resultado esperado con PostgreSQL/PGMQ disponibles:
+
+```text
+HTTP/1.1 200 OK
+```
+
+Resultado esperado si el contrato mínimo no está disponible:
+
+```json
+{
+  "error": {
+    "code": "SERVICE_NOT_READY",
+    "message": "El servicio no esta listo para operar.",
+    "traceId": "..."
+  }
+}
+```
+
+### Probar `POST /facturas`
+
+```powershell
+$body = @{
+  numeroFactura = "B04-084713399"
+  rucEmisor = "80012345-6"
+  rucReceptor = "90067890-1"
+  fechaEmision = "2026-06-04T14:47:13Z"
+  montoTotal = "1500.00"
+} | ConvertTo-Json
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8080/facturas `
+  -ContentType "application/json" `
+  -Body $body | ConvertTo-Json -Depth 5
+```
+
+Respuesta esperada cuando la transacción completa fue exitosa:
+
+```json
+{
+  "data": {
+    "facturaId": 3,
+    "estado": "Recibida",
+    "message": "Factura recibida para procesamiento asincrono."
+  },
+  "traceId": "43494b49-cbaa-408a-a7b3-801da7eaab87"
+}
+```
+
+### Probar `GET /facturas/{id_factura}`
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/facturas/3
+```
+
+Resultado esperado:
+
+```text
+HTTP/1.1 200 OK
+```
+
+### Probar historial de eventos
+
+```powershell
+curl.exe -i http://127.0.0.1:8080/facturas/3/eventos
+```
+
+Resultado esperado:
+
+```text
+HTTP/1.1 200 OK
+```
+
+### Ejecutar simulador local SET/SIFEN
+
+Modos disponibles:
+
+```powershell
+$env:SIFEN_SIMULATOR_MODE="success"   # 200 -> Aprobada
+$env:SIFEN_SIMULATOR_MODE="reject"    # 422 -> Rechazada
+$env:SIFEN_SIMULATOR_MODE="reject400" # 400 -> Rechazada
+$env:SIFEN_SIMULATOR_MODE="error"     # 500 -> retry o DLQ
+$env:SIFEN_SIMULATOR_MODE="timeout"   # timeout -> retry o DLQ
+```
+
+Arranque:
+
+```powershell
+cargo run --bin sifen_simulator
+```
+
+### Formato estándar de respuesta exitosa
+
+```json
+{
+  "data": {},
+  "traceId": "..."
+}
+```
+
+### Formato estándar de respuesta de error
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "Recurso no encontrado.",
+    "traceId": "..."
+  }
+}
+```
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Security Factors
+
+### Reglas vigentes
+
+- No versionar `.env` reales.
+- No versionar certificados reales dentro de `certs/`.
+- No incluir dumps, backups, tokens, llaves privadas ni credenciales.
+- No exponer `DATABASE_URL`, contraseñas, tokens, secretos, SQL crudo ni stack traces en respuestas públicas.
+- No modificar el contrato DB-00 a DB-06 durante fases backend salvo fase DB explícitamente aprobada.
+- No crear colas físicas desde Rust.
+- No crear objetos propios del dominio en `public`.
+- Mantener `sifen_jobs` y `sifen_dlq` como colas oficiales.
+- Mantener `GET /health` sin dependencia de PostgreSQL.
+- Mantener `GET /ready` como validación read-only del contrato mínimo aprobado.
+- Mantener `FacturaStateService` como único punto autorizado para cambios reales de estado.
+- Tratar `400/422` como rechazos funcionales, no como errores técnicos reintentables.
+- Usar DLQ solo para fallos técnicos definitivos.
+
+### Contrato PostgreSQL como fuente de verdad
+
+El backend consume el contrato físico aprobado; no lo redefine. Las fases backend preservan:
+
+- `database/migrations/`;
+- `database/status/`;
+- `database/verification/`;
+- `database/VERSION.md`;
+- `database/MIGRATION_RULES.md`;
+- schema `sifen`;
+- tablas `sifen.facturas` y `sifen.factura_eventos`;
+- colas `sifen_jobs` y `sifen_dlq`.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Validation
+
+### Validaciones Rust
+
+Ejecutar desde la raíz del repositorio:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+Resultado consolidado de Backend-08:
+
+```text
+cargo fmt                 OK
+cargo fmt --check         OK
+cargo check               OK
+cargo clippy -D warnings  OK
+cargo test --all-targets  OK
+```
+
+### Suite visible de pruebas
+
+Suite visible consolidada en Backend-08:
+
+```text
+src/lib.rs                         39 tests OK
+src/main.rs                         0 tests OK
+src/bin/sifen_simulator.rs          3 tests OK
+tests/api.rs                        3 tests OK
+tests/integration.rs                1 test OK
+tests/queue.rs                      3 tests OK
+tests/simulator.rs                  5 tests OK
+tests/worker.rs                     6 tests OK
+Total visible                      60 tests OK
+```
+
+Evolución relevante de pruebas por fase:
+
+| Fase       | Validación visible documentada        |
+| ---------- | ------------------------------------- |
+| Backend-04 | 25 tests OK.                          |
+| Backend-05 | 31 tests OK.                          |
+| Backend-06 | 37 tests OK.                          |
+| Backend-07 | 60 tests OK.                          |
+| Backend-08 | 60 tests OK + evidencias HTTP/SQL/QA. |
+
+### Validaciones HTTP y SQL
+
+Backend-08 consolida evidencias en:
+
+```text
+docs/evidencias/
+├── QA_LOCAL_BACKEND_08.md
+├── HTTP_EVIDENCE_BACKEND_08.md
+├── SQL_EVIDENCE_BACKEND_08.md
+└── TEST_SUMMARY_BACKEND_08.md
+```
+
+Estas evidencias documentan:
+
+- `/health`;
+- `/ready`;
+- `POST /facturas`;
+- `GET /facturas/{id_factura}`;
+- `GET /facturas/{id_factura}/eventos`;
+- facturas en `sifen.facturas`;
+- eventos cronológicos en `sifen.factura_eventos`;
+- estado de `sifen_jobs`;
+- estado de `sifen_dlq`.
+
+### Flujos funcionales validados
+
+| Flujo                        | Resultado esperado                                                                                     | Dictamen |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ | -------- |
+| `200 -> Aprobada`            | Factura finaliza en `Aprobada`, sin residuos en `sifen_jobs` ni `sifen_dlq`.                           | APROBADO |
+| `400/422 -> Rechazada`       | Factura finaliza en `Rechazada`, sin retry ni DLQ.                                                     | APROBADO |
+| `500/timeout -> retry`       | Se registra `retry_handler`, se incrementa intento y se reencola con backoff.                          | APROBADO |
+| `500/timeout -> Error + DLQ` | Al superar intentos, se registra `dlq_handler`, factura pasa a `Error` y payload queda en `sifen_dlq`. | APROBADO |
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Alcance no implementado
+
+Esta primera versión funcional no implementa:
+
+- integración real con SET/SIFEN productivo;
+- firma digital legal productiva;
+- certificados reales;
+- validación fiscal real;
+- autenticación y autorización;
+- frontend;
+- dashboard administrativo;
+- observabilidad avanzada;
+- métricas Prometheus;
+- tracing distribuido externo;
+- endpoint manual de retry;
+- limpieza automática de DLQ;
+- reproceso manual de DLQ.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Roadmap
+
+### Estado por fases
+
+| Fase       | Capa          | Estado             | Resultado                                                                                                                                                                                                                                                                                                  |
+| ---------- | ------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DB-00      | Base de datos | Cerrada            | Bootstrap y estructura documental inicial.                                                                                                                                                                                                                                                                 |
+| DB-01      | Base de datos | Cerrada            | Schema y objetos base.                                                                                                                                                                                                                                                                                     |
+| DB-02      | Base de datos | Cerrada            | Historial de eventos de factura.                                                                                                                                                                                                                                                                           |
+| DB-03      | Base de datos | Cerrada            | PGMQ SQL-only y colas oficiales.                                                                                                                                                                                                                                                                           |
+| DB-04      | Base de datos | Cerrada            | Índices técnicos y de consulta.                                                                                                                                                                                                                                                                            |
+| DB-05      | Base de datos | Cerrada            | Validación de encolado transaccional.                                                                                                                                                                                                                                                                      |
+| DB-06      | Base de datos | Cerrada y aprobada | Evidencia final y cierre del contrato PostgreSQL.                                                                                                                                                                                                                                                          |
+| Backend-00 | Backend Rust  | Implementada       | Git y estructura base Rust.                                                                                                                                                                                                                                                                                |
+| Backend-01 | Backend Rust  | Implementada       | Configuración, PostgreSQL, `/health` y `/ready`.                                                                                                                                                                                                                                                           |
+| Backend-02 | Backend Rust  | Implementada       | Dominio y máquina de estados.                                                                                                                                                                                                                                                                              |
+| Backend-03 | Backend Rust  | Implementada       | API base de facturas e historial.                                                                                                                                                                                                                                                                          |
+| Backend-04 | Backend Rust  | Implementada       | PGMQ y encolado transaccional de `POST /facturas`.                                                                                                                                                                                                                                                         |
+| Backend-05 | Backend Rust  | Implementada       | Worker Tokio, `process_once`, transición a `EnProcesoFirma` y delete controlado.                                                                                                                                                                                                                           |
+| Backend-06 | Backend Rust  | Implementada       | XML simulado, firma simulada y transición a `Firmada`.                                                                                                                                                                                                                                                     |
+| Backend-07 | Backend Rust  | Implementada       | Simulador SET/SIFEN, cliente HTTP, retry, backoff y DLQ.                                                                                                                                                                                                                                                   |
+| Backend-08 | Backend Rust  | Implementada       | QA local, evidencias técnicas, pruebas HTTP/SQL y cierre funcional de flujos.                                                                                                                                                                                                                              |
+| Backend-09 | Backend Rust  | Implementada       | Documentación operativa final y cierre profesional de portafolio: consolidación del `README.md`, guía de ejecución local, arquitectura backend, decisiones técnicas, guía de testing, cierre técnico y documentación explícita de firma simulada, simulador local SET/SIFEN, worker, colas, backoff y DLQ. |
+
+### Fase de Cierre Completada
+
+La fase final completada es **Backend-09**, orientada a la documentación operativa final y al cierre profesional de portafolio del proyecto `sifen-async-bridge`.
+
+Esta fase consolidó el `README.md` principal, la guía de ejecución local, la arquitectura backend, las decisiones técnicas, la guía de testing y el documento de cierre técnico. También dejó documentados los endpoints disponibles, variables de entorno, ejecución de API, worker Tokio, simulador local SET/SIFEN, flujo asíncrono, XML, firma digital simulada, reintentos, backoff, DLQ y evidencias técnicas generadas en Backend-08.
+
+> [!IMPORTANT]
+> Backend-09 no agrega funcionalidad nueva. Su alcance es documental y de cierre de portafolio.
+
+> [!WARNING]
+> La firma XAdES-BES documentada en el proyecto es simulada y no productiva. El simulador SET/SIFEN es local y no representa integración oficial real.
+
+Reglas preservadas durante el cierre:
+
+* no se modificó `database/migrations/`;
+* no se alteró el contrato DB-06 desde backend;
+* no se crearon colas físicas desde Rust;
+* se mantuvo `FacturaStateService` como único punto autorizado para cambios de estado;
+* se conservaron los procesos oficiales ya validados;
+* se referenciaron las evidencias de `docs/evidencias/`;
+* se cerró la fase como documentación operativa y de portafolio, sin agregar funcionalidad nueva.
+
+Estado final:
+
+```text
+Backend-09 completada.
+Backend Rust documentado para ejecución local, revisión técnica y presentación profesional.
+Contrato PostgreSQL DB-06 preservado.
+Proyecto listo para portafolio técnico.
+```
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Documentación técnica detallada por fases
+
+El siguiente bloque conserva la explicación técnica extensa del README original de SIFEN, especialmente las fases, reglas, pruebas, comandos, evidencias y dictámenes de validación.
+
+<details>
+<summary><strong>Ver detalle técnico completo preservado</strong></summary>
 
 ## 4. Contrato PostgreSQL
 
@@ -81,14 +948,14 @@ database/
 
 ### 4.4. Responsabilidad por carpeta
 
-| Carpeta         | Responsabilidad |
-| --------------- | --------------- |
+| Carpeta         | Responsabilidad                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------- |
 | `bootstrap/`    | Crear las bases locales desde una conexión administrativa, normalmente contra la base `postgres`. |
-| `migrations/`   | Contener scripts de creación del contrato PostgreSQL aprobado. |
-| `verification/` | Guardar scripts de validación SQL por fase. |
-| `seeds/`        | Guardar datos simulados opcionales, nunca necesarios para crear la estructura base. |
-| `status/`       | Registrar estado de ejecución por ambiente y evidencia de cierre. |
-| `backups/`      | Documentar reglas de respaldo local sin incluir dumps ni datos sensibles por defecto. |
+| `migrations/`   | Contener scripts de creación del contrato PostgreSQL aprobado.                                    |
+| `verification/` | Guardar scripts de validación SQL por fase.                                                       |
+| `seeds/`        | Guardar datos simulados opcionales, nunca necesarios para crear la estructura base.               |
+| `status/`       | Registrar estado de ejecución por ambiente y evidencia de cierre.                                 |
+| `backups/`      | Documentar reglas de respaldo local sin incluir dumps ni datos sensibles por defecto.             |
 
 ### 4.5. Reglas obligatorias de base de datos
 
@@ -519,11 +1386,11 @@ Durante Backend-03 se preservan las siguientes reglas:
 
 ### 9.3. Endpoints incorporados
 
-| Endpoint | Estado Backend-03 | Observación |
-| -------- | ----------------- | ----------- |
-| `GET /facturas/{id_factura}` | Implementado | Consulta `sifen.facturas` por identificador. |
-| `GET /facturas/{id_factura}/eventos` | Implementado | Consulta `sifen.factura_eventos` asociado a la factura. |
-| `POST /facturas` | Preparado y bloqueado | Devuelve servicio no listo hasta Backend-04 para evitar persistencia sin enqueue transaccional. |
+| Endpoint                             | Estado Backend-03     | Observación                                                                                     |
+| ------------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /facturas/{id_factura}`         | Implementado          | Consulta `sifen.facturas` por identificador.                                                    |
+| `GET /facturas/{id_factura}/eventos` | Implementado          | Consulta `sifen.factura_eventos` asociado a la factura.                                         |
+| `POST /facturas`                     | Preparado y bloqueado | Devuelve servicio no listo hasta Backend-04 para evitar persistencia sin enqueue transaccional. |
 
 ### 9.4. Alineación con el contrato PostgreSQL
 
@@ -768,18 +1635,18 @@ Ejemplo validado:
 
 Evidencia de prueba exitosa:
 
-| Elemento | Valor |
-| -------- | ----- |
-| Base de datos | `sifen-async-bridge-test` |
-| Endpoint | `POST /facturas` |
-| HTTP | `202 Accepted` |
-| `numero_factura` | `B04-084713399` |
-| `id_factura` | `3` |
-| Estado | `Recibida` |
-| `traceId` | `43494b49-cbaa-408a-a7b3-801da7eaab87` |
-| Cola | `sifen_jobs` |
-| `msg_id` | `3` |
-| `attempt` | `0` |
+| Elemento         | Valor                                  |
+| ---------------- | -------------------------------------- |
+| Base de datos    | `sifen-async-bridge-test`              |
+| Endpoint         | `POST /facturas`                       |
+| HTTP             | `202 Accepted`                         |
+| `numero_factura` | `B04-084713399`                        |
+| `id_factura`     | `3`                                    |
+| Estado           | `Recibida`                             |
+| `traceId`        | `43494b49-cbaa-408a-a7b3-801da7eaab87` |
+| Cola             | `sifen_jobs`                           |
+| `msg_id`         | `3`                                    |
+| `attempt`        | `0`                                    |
 
 Validaciones SQL realizadas:
 
@@ -838,11 +1705,11 @@ B04-RB-090617267
 
 Verificación SQL de residuos:
 
-| Verificación | Resultado |
-| ------------ | --------: |
-| `facturas_rollback_residuales` | `0` |
-| `eventos_rollback_residuales` | `0` |
-| `jobs_rollback_residuales` | `0` |
+| Verificación                   | Resultado |
+| ------------------------------ | --------: |
+| `facturas_rollback_residuales` |       `0` |
+| `eventos_rollback_residuales`  |       `0` |
+| `jobs_rollback_residuales`     |       `0` |
 
 Resultado:
 
@@ -901,16 +1768,16 @@ Total visible           25 tests OK
 
 ### 10.10. Archivos incorporados o modificados en Backend-04
 
-| Archivo | Cambio |
-| ------- | ------ |
-| `src/infrastructure/mod.rs` | Expone el módulo `queue`. |
-| `src/infrastructure/queue/mod.rs` | Declara `pgmq_queue`. |
-| `src/infrastructure/queue/pgmq_queue.rs` | Implementa `PgmqQueue` y `FacturaJobPayload`. |
-| `src/app.rs` | Integra `PgmqQueue` dentro de `AppState`. |
-| `src/response.rs` | Agrega generación de `Uuid` y respuesta con `traceId` externo. |
-| `src/api/handlers/factura_handler.rs` | Conecta `POST /facturas` con el servicio real de creación. |
-| `src/application/factura_service.rs` | Implementa `crear_factura` con transacción, evento y enqueue. |
-| `README.md` | Documenta el cierre funcional de Backend-04. |
+| Archivo                                  | Cambio                                                         |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| `src/infrastructure/mod.rs`              | Expone el módulo `queue`.                                      |
+| `src/infrastructure/queue/mod.rs`        | Declara `pgmq_queue`.                                          |
+| `src/infrastructure/queue/pgmq_queue.rs` | Implementa `PgmqQueue` y `FacturaJobPayload`.                  |
+| `src/app.rs`                             | Integra `PgmqQueue` dentro de `AppState`.                      |
+| `src/response.rs`                        | Agrega generación de `Uuid` y respuesta con `traceId` externo. |
+| `src/api/handlers/factura_handler.rs`    | Conecta `POST /facturas` con el servicio real de creación.     |
+| `src/application/factura_service.rs`     | Implementa `crear_factura` con transacción, evento y enqueue.  |
+| `README.md`                              | Documenta el cierre funcional de Backend-04.                   |
 
 ---
 
@@ -1022,14 +1889,14 @@ src/worker/sifen_worker.rs
 
 Componentes principales:
 
-| Elemento | Propósito |
-| -------- | --------- |
-| `SifenWorker` | Orquestar consumo inicial de mensajes. |
-| `process_once` | Procesar una unidad de trabajo de forma testeable. |
-| `run_forever` | Ejecutar polling continuo cuando el worker esté habilitado. |
-| `ProcessOnceResult::NoMessage` | Indicar que la cola no tenía mensajes visibles. |
-| `ProcessOnceResult::Processed` | Indicar mensaje procesado y borrado correctamente. |
-| `ProcessOnceResult::Skipped` | Indicar mensaje omitido de forma controlada. |
+| Elemento                       | Propósito                                                   |
+| ------------------------------ | ----------------------------------------------------------- |
+| `SifenWorker`                  | Orquestar consumo inicial de mensajes.                      |
+| `process_once`                 | Procesar una unidad de trabajo de forma testeable.          |
+| `run_forever`                  | Ejecutar polling continuo cuando el worker esté habilitado. |
+| `ProcessOnceResult::NoMessage` | Indicar que la cola no tenía mensajes visibles.             |
+| `ProcessOnceResult::Processed` | Indicar mensaje procesado y borrado correctamente.          |
+| `ProcessOnceResult::Skipped`   | Indicar mensaje omitido de forma controlada.                |
 
 El worker usa `AppState`, por lo que reutiliza:
 
@@ -1114,10 +1981,10 @@ Mensaje procesado correctamente por worker SIFEN
 
 Facturas procesadas manualmente:
 
-| `msg_id` | `id_factura` | `trace_id` | Estado inicial | Estado final |
-| -------: | -----------: | ---------- | -------------- | ------------ |
-| `1` | `1` | `00000000-0000-5000-8000-000000000005` | `Recibida` | `EnProcesoFirma` |
-| `3` | `3` | `43494b49-cbaa-408a-a7b3-801da7eaab87` | `Recibida` | `EnProcesoFirma` |
+| `msg_id` | `id_factura` | `trace_id`                             | Estado inicial | Estado final     |
+| -------: | -----------: | -------------------------------------- | -------------- | ---------------- |
+|      `1` |          `1` | `00000000-0000-5000-8000-000000000005` | `Recibida`     | `EnProcesoFirma` |
+|      `3` |          `3` | `43494b49-cbaa-408a-a7b3-801da7eaab87` | `Recibida`     | `EnProcesoFirma` |
 
 Validación de estados:
 
@@ -1156,11 +2023,11 @@ tests/worker/sifen_worker_test.rs
 
 Pruebas principales:
 
-| Prueba | Propósito |
-| ------ | --------- |
-| `process_once_result_processed_conserva_factura_y_mensaje` | Validar estructura de resultado procesado. |
-| `process_once_result_no_message_es_comparable` | Validar resultado sin mensajes. |
-| `process_once_result_skipped_permite_factura_opcional` | Validar resultado omitido controladamente. |
+| Prueba                                                       | Propósito                                                                                                                   |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `process_once_result_processed_conserva_factura_y_mensaje`   | Validar estructura de resultado procesado.                                                                                  |
+| `process_once_result_no_message_es_comparable`               | Validar resultado sin mensajes.                                                                                             |
+| `process_once_result_skipped_permite_factura_opcional`       | Validar resultado omitido controladamente.                                                                                  |
 | `process_once_mensaje_valido_transiciona_a_en_proceso_firma` | Validar flujo real contra TEST: insert, evento inicial, enqueue, `process_once`, transición, evento `worker_pgmq` y delete. |
 
 La prueba real contra DB se ejecuta solo cuando:
@@ -1222,16 +2089,16 @@ Total visible            31 tests OK
 
 ### 11.10. Archivos incorporados o modificados en Backend-05
 
-| Archivo | Cambio |
-| ------- | ------ |
+| Archivo                                  | Cambio                                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `src/infrastructure/queue/pgmq_queue.rs` | Agrega lectura `read_one`, borrado `delete`, `PgmqMessage` y deserialización de payload. |
-| `src/lib.rs` | Expone el módulo `worker`. |
-| `src/main.rs` | Lanza el worker con `tokio::spawn` solo si `SIFEN_WORKER_ENABLED=true`. |
-| `src/worker/mod.rs` | Declara el módulo `sifen_worker`. |
-| `src/worker/sifen_worker.rs` | Implementa `SifenWorker`, `process_once`, `run_forever` y `ProcessOnceResult`. |
-| `tests/worker.rs` | Declara la suite raíz de pruebas del worker. |
-| `tests/worker/sifen_worker_test.rs` | Agrega pruebas unitarias y prueba real gated contra TEST. |
-| `README.md` | Documenta el cierre funcional de Backend-05. |
+| `src/lib.rs`                             | Expone el módulo `worker`.                                                               |
+| `src/main.rs`                            | Lanza el worker con `tokio::spawn` solo si `SIFEN_WORKER_ENABLED=true`.                  |
+| `src/worker/mod.rs`                      | Declara el módulo `sifen_worker`.                                                        |
+| `src/worker/sifen_worker.rs`             | Implementa `SifenWorker`, `process_once`, `run_forever` y `ProcessOnceResult`.           |
+| `tests/worker.rs`                        | Declara la suite raíz de pruebas del worker.                                             |
+| `tests/worker/sifen_worker_test.rs`      | Agrega pruebas unitarias y prueba real gated contra TEST.                                |
+| `README.md`                              | Documenta el cierre funcional de Backend-05.                                             |
 
 ### 11.11. Fuera de alcance preservado
 
@@ -1449,14 +2316,14 @@ Backend-06 eleva la suite visible a 37 pruebas ejecutadas correctamente.
 
 Pruebas nuevas o actualizadas:
 
-| Prueba | Propósito |
-| ------ | --------- |
-| `xml_contiene_campos_minimos` | Valida estructura mínima del XML simulado. |
-| `xml_es_deterministico_para_el_mismo_fixture` | Valida determinismo del builder XML. |
-| `xml_no_contiene_secretos` | Verifica que el XML no incluya secretos. |
-| `firma_simulada_agrega_marca_esperada` | Verifica marca `FirmaDigitalSimulada`. |
-| `certificado_faltante_retorna_error_controlado` | Valida error controlado sin exponer secretos. |
-| `password_vacio_retorna_error_controlado_sin_exponer_secretos` | Valida `CONFIG_ERROR` sanitizado. |
+| Prueba                                                                 | Propósito                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `xml_contiene_campos_minimos`                                          | Valida estructura mínima del XML simulado.                                                       |
+| `xml_es_deterministico_para_el_mismo_fixture`                          | Valida determinismo del builder XML.                                                             |
+| `xml_no_contiene_secretos`                                             | Verifica que el XML no incluya secretos.                                                         |
+| `firma_simulada_agrega_marca_esperada`                                 | Verifica marca `FirmaDigitalSimulada`.                                                           |
+| `certificado_faltante_retorna_error_controlado`                        | Valida error controlado sin exponer secretos.                                                    |
+| `password_vacio_retorna_error_controlado_sin_exponer_secretos`         | Valida `CONFIG_ERROR` sanitizado.                                                                |
 | `process_once_mensaje_valido_genera_xml_firma_y_transiciona_a_firmada` | Valida flujo real del worker: XML, firma, persistencia, transición a `Firmada`, evento y delete. |
 
 Validación ejecutada:
@@ -1503,25 +2370,25 @@ running 4 tests
 
 Facturas validadas manualmente:
 
-| `id_factura` | `numero_factura` | Estado final | `xml_generado` | `xml_firmado` |
-| -----------: | ---------------- | ------------ | -------------- | ------------- |
-| `10` | `B06-W-32107c6f139e` | `Firmada` | `true` | `true` |
-| `9`  | `B06-W-b09474ff5a87` | `Firmada` | `true` | `true` |
-| `8`  | `B06-W-5af529103b2c` | `Firmada` | `true` | `true` |
+| `id_factura` | `numero_factura`     | Estado final | `xml_generado` | `xml_firmado` |
+| -----------: | -------------------- | ------------ | -------------- | ------------- |
+|         `10` | `B06-W-32107c6f139e` | `Firmada`    | `true`         | `true`        |
+|          `9` | `B06-W-b09474ff5a87` | `Firmada`    | `true`         | `true`        |
+|          `8` | `B06-W-5af529103b2c` | `Firmada`    | `true`         | `true`        |
 
 Eventos validados:
 
-| `id_factura` | `estado_anterior` | `estado_nuevo` | `proceso_origen` | `intento` |
-| -----------: | ----------------- | -------------- | ---------------- | --------: |
-| `10` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
-| `10` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
-| `10` | `NULL` | `Recibida` | `api_recepcion` | `0` |
-| `9` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
-| `9` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
-| `9` | `NULL` | `Recibida` | `api_recepcion` | `0` |
-| `8` | `EnProcesoFirma` | `Firmada` | `firma_digital_simulada` | `0` |
-| `8` | `Recibida` | `EnProcesoFirma` | `worker_pgmq` | `0` |
-| `8` | `NULL` | `Recibida` | `api_recepcion` | `0` |
+| `id_factura` | `estado_anterior` | `estado_nuevo`   | `proceso_origen`         | `intento` |
+| -----------: | ----------------- | ---------------- | ------------------------ | --------: |
+|         `10` | `EnProcesoFirma`  | `Firmada`        | `firma_digital_simulada` |       `0` |
+|         `10` | `Recibida`        | `EnProcesoFirma` | `worker_pgmq`            |       `0` |
+|         `10` | `NULL`            | `Recibida`       | `api_recepcion`          |       `0` |
+|          `9` | `EnProcesoFirma`  | `Firmada`        | `firma_digital_simulada` |       `0` |
+|          `9` | `Recibida`        | `EnProcesoFirma` | `worker_pgmq`            |       `0` |
+|          `9` | `NULL`            | `Recibida`       | `api_recepcion`          |       `0` |
+|          `8` | `EnProcesoFirma`  | `Firmada`        | `firma_digital_simulada` |       `0` |
+|          `8` | `Recibida`        | `EnProcesoFirma` | `worker_pgmq`            |       `0` |
+|          `8` | `NULL`            | `Recibida`       | `api_recepcion`          |       `0` |
 
 Resultado:
 
@@ -1562,20 +2429,20 @@ cargo test --test worker -- --nocapture OK
 
 ### 12.12. Archivos incorporados o modificados en Backend-06
 
-| Archivo | Cambio |
-| ------- | ------ |
-| `Cargo.toml` | Agrega dependencias `quick-xml`, `sha2`, `hex` y dev-dependency `tempfile`. |
-| `Cargo.lock` | Actualiza lockfile de dependencias. |
-| `src/error.rs` | Agrega errores `XmlGenerationError` y `SigningError`. |
-| `src/infrastructure/mod.rs` | Expone módulos `xml` y `signer`. |
-| `src/infrastructure/xml/mod.rs` | Declara `factura_xml_builder`. |
-| `src/infrastructure/xml/factura_xml_builder.rs` | Implementa XML builder simulado y pruebas unitarias. |
-| `src/infrastructure/signer/mod.rs` | Declara `xades_simulated_signer`. |
-| `src/infrastructure/signer/xades_simulated_signer.rs` | Implementa firma simulada y pruebas unitarias. |
-| `src/infrastructure/db/factura_repository.rs` | Agrega persistencia de `xml_generado` y `xml_firmado`. |
-| `src/worker/sifen_worker.rs` | Integra XML, firma simulada, transición a `Firmada` y delete final. |
-| `tests/worker/sifen_worker_test.rs` | Actualiza prueba del worker para validar Backend-06. |
-| `README.md` | Documenta el cierre funcional de Backend-06. |
+| Archivo                                               | Cambio                                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------------------------- |
+| `Cargo.toml`                                          | Agrega dependencias `quick-xml`, `sha2`, `hex` y dev-dependency `tempfile`. |
+| `Cargo.lock`                                          | Actualiza lockfile de dependencias.                                         |
+| `src/error.rs`                                        | Agrega errores `XmlGenerationError` y `SigningError`.                       |
+| `src/infrastructure/mod.rs`                           | Expone módulos `xml` y `signer`.                                            |
+| `src/infrastructure/xml/mod.rs`                       | Declara `factura_xml_builder`.                                              |
+| `src/infrastructure/xml/factura_xml_builder.rs`       | Implementa XML builder simulado y pruebas unitarias.                        |
+| `src/infrastructure/signer/mod.rs`                    | Declara `xades_simulated_signer`.                                           |
+| `src/infrastructure/signer/xades_simulated_signer.rs` | Implementa firma simulada y pruebas unitarias.                              |
+| `src/infrastructure/db/factura_repository.rs`         | Agrega persistencia de `xml_generado` y `xml_firmado`.                      |
+| `src/worker/sifen_worker.rs`                          | Integra XML, firma simulada, transición a `Firmada` y delete final.         |
+| `tests/worker/sifen_worker_test.rs`                   | Actualiza prueba del worker para validar Backend-06.                        |
+| `README.md`                                           | Documenta el cierre funcional de Backend-06.                                |
 
 ### 12.13. Fuera de alcance preservado
 
@@ -1690,13 +2557,13 @@ SIFEN_SIMULATOR_MODE=success
 
 Modos soportados:
 
-| Modo | Respuesta simulada | Uso |
-| ---- | ------------------ | --- |
-| `success` | `200 OK` | Simular aceptación funcional. |
-| `reject` | `422 Unprocessable Entity` | Simular rechazo funcional. |
-| `reject400` | `400 Bad Request` | Simular rechazo funcional alternativo. |
-| `error` | `500 Internal Server Error` | Simular fallo técnico reintentable. |
-| `timeout` | Respuesta demorada | Simular timeout del cliente HTTP. |
+| Modo        | Respuesta simulada          | Uso                                    |
+| ----------- | --------------------------- | -------------------------------------- |
+| `success`   | `200 OK`                    | Simular aceptación funcional.          |
+| `reject`    | `422 Unprocessable Entity`  | Simular rechazo funcional.             |
+| `reject400` | `400 Bad Request`           | Simular rechazo funcional alternativo. |
+| `error`     | `500 Internal Server Error` | Simular fallo técnico reintentable.    |
+| `timeout`   | Respuesta demorada          | Simular timeout del cliente HTTP.      |
 
 Ejecutar simulador en modo `success`:
 
@@ -1743,14 +2610,14 @@ src/infrastructure/http/sifen_simulator_client.rs
 
 Componentes principales:
 
-| Elemento | Propósito |
-| -------- | --------- |
-| `SifenSimulatorClient` | Enviar el XML firmado al simulador local. |
-| `SimulatorRequest` | Payload interno de envío. |
-| `SimulatorOutcome::Accepted` | Resultado para `200 OK`. |
-| `SimulatorOutcome::Rejected` | Resultado para `400/422`. |
+| Elemento                             | Propósito                                          |
+| ------------------------------------ | -------------------------------------------------- |
+| `SifenSimulatorClient`               | Enviar el XML firmado al simulador local.          |
+| `SimulatorRequest`                   | Payload interno de envío.                          |
+| `SimulatorOutcome::Accepted`         | Resultado para `200 OK`.                           |
+| `SimulatorOutcome::Rejected`         | Resultado para `400/422`.                          |
 | `SimulatorOutcome::TechnicalFailure` | Resultado para `500`, timeout o error de conexión. |
-| `calcular_backoff_seconds` | Calcular backoff técnico controlado. |
+| `calcular_backoff_seconds`           | Calcular backoff técnico controlado.               |
 
 El payload enviado al simulador contiene:
 
@@ -1793,13 +2660,13 @@ Notas:
 
 ### 13.6. Mapeo de respuestas del simulador
 
-| Respuesta | Resultado interno | Estado final | `proceso_origen` | Retry | DLQ |
-| --------- | ----------------- | ------------ | ---------------- | ----- | --- |
-| `200` | `Accepted` | `Aprobada` | `simulador_set_respuesta_200` | No | No |
-| `400` | `Rejected` | `Rechazada` | `simulador_set_rechazo_funcional` | No | No |
-| `422` | `Rejected` | `Rechazada` | `simulador_set_rechazo_funcional` | No | No |
-| `500` | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler` | Sí | Solo al superar intentos |
-| Timeout | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler` | Sí | Solo al superar intentos |
+| Respuesta | Resultado interno  | Estado final           | `proceso_origen`                  | Retry | DLQ                      |
+| --------- | ------------------ | ---------------------- | --------------------------------- | ----- | ------------------------ |
+| `200`     | `Accepted`         | `Aprobada`             | `simulador_set_respuesta_200`     | No    | No                       |
+| `400`     | `Rejected`         | `Rechazada`            | `simulador_set_rechazo_funcional` | No    | No                       |
+| `422`     | `Rejected`         | `Rechazada`            | `simulador_set_rechazo_funcional` | No    | No                       |
+| `500`     | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler`   | Sí    | Solo al superar intentos |
+| Timeout   | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler`   | Sí    | Solo al superar intentos |
 
 ### 13.7. Retry técnico y backoff
 
@@ -1822,11 +2689,11 @@ Backoff validado:
 
 | Intento siguiente | Backoff |
 | ----------------: | ------: |
-| `1` | `2s` |
-| `2` | `4s` |
-| `3` | `8s` |
-| `4` | `16s` |
-| `5` | `32s` |
+|               `1` |    `2s` |
+|               `2` |    `4s` |
+|               `3` |    `8s` |
+|               `4` |   `16s` |
+|               `5` |   `32s` |
 
 El backoff se limita a 32 segundos para intentos superiores.
 
@@ -1998,27 +2865,27 @@ Backend-07 eleva la suite visible a 60 pruebas ejecutadas correctamente.
 
 Pruebas nuevas o actualizadas:
 
-| Prueba | Propósito |
-| ------ | --------- |
-| `status_200_mapea_a_accepted` | Verifica mapeo HTTP 200. |
-| `status_400_y_422_mapean_a_rejected` | Verifica mapeo funcional 400/422. |
-| `status_500_mapea_a_technical_failure` | Verifica mapeo técnico 500. |
-| `cliente_rechaza_timeout_cero` | Valida configuración inválida de timeout. |
-| `backoff_oficial_devuelve_2_4_8_16_32` | Valida backoff oficial. |
-| `simulator_success_retorna_accepted` | Prueba integración del cliente contra simulador `success`. |
-| `simulator_reject_400_retorna_rejected` | Prueba rechazo funcional 400. |
-| `simulator_reject_422_retorna_rejected` | Prueba rechazo funcional 422. |
-| `simulator_error_500_retorna_technical_failure` | Prueba error técnico 500. |
-| `simulator_timeout_retorna_technical_failure` | Prueba timeout. |
-| `dlq_payload_debe_serializarse_en_camel_case` | Valida serialización de payload DLQ. |
-| `dlq_payload_debe_deserializarse_desde_json_camel_case` | Valida deserialización DLQ. |
-| `dlq_payload_no_debe_contener_secretos` | Verifica que DLQ no exponga secretos. |
-| `factura_job_payload_retry_incrementa_attempt` | Valida payload de retry. |
-| `factura_job_payload_retry_rechaza_attempt_no_incremental` | Rechaza retry inválido. |
-| `factura_job_payload_retry_no_debe_contener_secretos` | Verifica que retry no exponga secretos. |
-| `process_once_mensaje_valido_genera_xml_firma_envia_y_aprueba` | Valida flujo real `success -> Aprobada`. |
-| `process_once_mensaje_valido_genera_xml_firma_envia_y_rechaza_sin_dlq` | Valida flujo real `reject -> Rechazada` sin DLQ. |
-| `process_once_mensaje_en_ultimo_intento_envia_a_dlq` | Valida flujo real `error -> Error + DLQ`. |
+| Prueba                                                                 | Propósito                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `status_200_mapea_a_accepted`                                          | Verifica mapeo HTTP 200.                                   |
+| `status_400_y_422_mapean_a_rejected`                                   | Verifica mapeo funcional 400/422.                          |
+| `status_500_mapea_a_technical_failure`                                 | Verifica mapeo técnico 500.                                |
+| `cliente_rechaza_timeout_cero`                                         | Valida configuración inválida de timeout.                  |
+| `backoff_oficial_devuelve_2_4_8_16_32`                                 | Valida backoff oficial.                                    |
+| `simulator_success_retorna_accepted`                                   | Prueba integración del cliente contra simulador `success`. |
+| `simulator_reject_400_retorna_rejected`                                | Prueba rechazo funcional 400.                              |
+| `simulator_reject_422_retorna_rejected`                                | Prueba rechazo funcional 422.                              |
+| `simulator_error_500_retorna_technical_failure`                        | Prueba error técnico 500.                                  |
+| `simulator_timeout_retorna_technical_failure`                          | Prueba timeout.                                            |
+| `dlq_payload_debe_serializarse_en_camel_case`                          | Valida serialización de payload DLQ.                       |
+| `dlq_payload_debe_deserializarse_desde_json_camel_case`                | Valida deserialización DLQ.                                |
+| `dlq_payload_no_debe_contener_secretos`                                | Verifica que DLQ no exponga secretos.                      |
+| `factura_job_payload_retry_incrementa_attempt`                         | Valida payload de retry.                                   |
+| `factura_job_payload_retry_rechaza_attempt_no_incremental`             | Rechaza retry inválido.                                    |
+| `factura_job_payload_retry_no_debe_contener_secretos`                  | Verifica que retry no exponga secretos.                    |
+| `process_once_mensaje_valido_genera_xml_firma_envia_y_aprueba`         | Valida flujo real `success -> Aprobada`.                   |
+| `process_once_mensaje_valido_genera_xml_firma_envia_y_rechaza_sin_dlq` | Valida flujo real `reject -> Rechazada` sin DLQ.           |
+| `process_once_mensaje_en_ultimo_intento_envia_a_dlq`                   | Valida flujo real `error -> Error + DLQ`.                  |
 
 Validación general ejecutada:
 
@@ -2045,25 +2912,25 @@ Total visible:                60 tests OK
 
 ### 13.11. Archivos incorporados o modificados en Backend-07
 
-| Archivo | Cambio |
-| ------- | ------ |
-| `Cargo.toml` | Agrega o ajusta `reqwest` con `json` y `rustls-tls`. |
-| `Cargo.lock` | Actualiza lockfile de dependencias. |
-| `src/error.rs` | Agrega o utiliza error controlado para servicio externo. |
-| `src/infrastructure/mod.rs` | Expone el módulo `http`. |
-| `src/infrastructure/http/mod.rs` | Declara `sifen_simulator_client`. |
-| `src/infrastructure/http/sifen_simulator_client.rs` | Implementa cliente HTTP, outcome y backoff. |
-| `src/bin/sifen_simulator.rs` | Implementa simulador local SET/SIFEN. |
-| `src/infrastructure/db/factura_repository.rs` | Agrega limpieza/registro de errores e intentos de envío. |
-| `src/infrastructure/db/factura_evento_repository.rs` | Permite evento informativo para retry técnico. |
-| `src/infrastructure/queue/pgmq_queue.rs` | Agrega retry con delay, payload DLQ y envío a `sifen_dlq`. |
-| `src/worker/sifen_worker.rs` | Integra envío al simulador, success, reject, retry, backoff y DLQ. |
-| `tests/simulator.rs` | Declara suite del simulador. |
-| `tests/simulator/sifen_simulator_client_test.rs` | Pruebas de cliente contra simulador local. |
-| `tests/queue.rs` | Declara suite de cola. |
-| `tests/queue/dlq_payload_test.rs` | Pruebas de payload DLQ. |
-| `tests/worker/sifen_worker_test.rs` | Agrega pruebas reales para `Aprobada`, `Rechazada` y `Error + DLQ`. |
-| `README.md` | Documenta el cierre funcional de Backend-07. |
+| Archivo                                              | Cambio                                                              |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| `Cargo.toml`                                         | Agrega o ajusta `reqwest` con `json` y `rustls-tls`.                |
+| `Cargo.lock`                                         | Actualiza lockfile de dependencias.                                 |
+| `src/error.rs`                                       | Agrega o utiliza error controlado para servicio externo.            |
+| `src/infrastructure/mod.rs`                          | Expone el módulo `http`.                                            |
+| `src/infrastructure/http/mod.rs`                     | Declara `sifen_simulator_client`.                                   |
+| `src/infrastructure/http/sifen_simulator_client.rs`  | Implementa cliente HTTP, outcome y backoff.                         |
+| `src/bin/sifen_simulator.rs`                         | Implementa simulador local SET/SIFEN.                               |
+| `src/infrastructure/db/factura_repository.rs`        | Agrega limpieza/registro de errores e intentos de envío.            |
+| `src/infrastructure/db/factura_evento_repository.rs` | Permite evento informativo para retry técnico.                      |
+| `src/infrastructure/queue/pgmq_queue.rs`             | Agrega retry con delay, payload DLQ y envío a `sifen_dlq`.          |
+| `src/worker/sifen_worker.rs`                         | Integra envío al simulador, success, reject, retry, backoff y DLQ.  |
+| `tests/simulator.rs`                                 | Declara suite del simulador.                                        |
+| `tests/simulator/sifen_simulator_client_test.rs`     | Pruebas de cliente contra simulador local.                          |
+| `tests/queue.rs`                                     | Declara suite de cola.                                              |
+| `tests/queue/dlq_payload_test.rs`                    | Pruebas de payload DLQ.                                             |
+| `tests/worker/sifen_worker_test.rs`                  | Agrega pruebas reales para `Aprobada`, `Rechazada` y `Error + DLQ`. |
+| `README.md`                                          | Documenta el cierre funcional de Backend-07.                        |
 
 ### 13.12. Fuera de alcance preservado
 
@@ -2156,12 +3023,12 @@ docs/evidencias/
 
 Propósito de cada documento:
 
-| Documento | Propósito |
-| --------- | --------- |
-| `QA_LOCAL_BACKEND_08.md` | Consolidar el dictamen general de QA local, seguridad, flujos funcionales y resultado de cierre. |
+| Documento                     | Propósito                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `QA_LOCAL_BACKEND_08.md`      | Consolidar el dictamen general de QA local, seguridad, flujos funcionales y resultado de cierre.                         |
 | `HTTP_EVIDENCE_BACKEND_08.md` | Registrar evidencias HTTP de `/health`, `/ready`, `POST /facturas`, `GET /facturas/{id}` y `GET /facturas/{id}/eventos`. |
-| `SQL_EVIDENCE_BACKEND_08.md` | Registrar evidencias SQL de facturas, eventos, colas y DLQ en la base TEST. |
-| `TEST_SUMMARY_BACKEND_08.md` | Resumir la suite automatizada, comandos cargo y cobertura funcional observada. |
+| `SQL_EVIDENCE_BACKEND_08.md`  | Registrar evidencias SQL de facturas, eventos, colas y DLQ en la base TEST.                                              |
+| `TEST_SUMMARY_BACKEND_08.md`  | Resumir la suite automatizada, comandos cargo y cobertura funcional observada.                                           |
 
 ### 14.3. Validaciones cargo ejecutadas
 
@@ -2230,15 +3097,15 @@ APROBADO
 
 Factura validada:
 
-| Campo | Valor |
-| ----- | ----- |
-| `id_factura` | `27` |
-| `numero_factura` | `B08-OK-133612507` |
-| `trace_id` | `7d6368d4-f9ff-4323-a7bd-fb7cd2b08af9` |
-| Estado final | `Aprobada` |
-| `intentos_envio` | `0` |
-| `xml_generado` | Persistido |
-| `xml_firmado` | Persistido |
+| Campo            | Valor                                  |
+| ---------------- | -------------------------------------- |
+| `id_factura`     | `27`                                   |
+| `numero_factura` | `B08-OK-133612507`                     |
+| `trace_id`       | `7d6368d4-f9ff-4323-a7bd-fb7cd2b08af9` |
+| Estado final     | `Aprobada`                             |
+| `intentos_envio` | `0`                                    |
+| `xml_generado`   | Persistido                             |
+| `xml_firmado`    | Persistido                             |
 
 Secuencia de eventos:
 
@@ -2267,15 +3134,15 @@ APROBADO
 
 Factura validada:
 
-| Campo | Valor |
-| ----- | ----- |
-| `id_factura` | `28` |
-| `numero_factura` | `B08-RJ-134210458` |
-| `trace_id` | `4c7f2d1c-a4a2-41d9-b55b-ee653003cf89` |
-| Estado final | `Rechazada` |
-| `intentos_envio` | `0` |
-| `xml_generado` | Persistido |
-| `xml_firmado` | Persistido |
+| Campo            | Valor                                  |
+| ---------------- | -------------------------------------- |
+| `id_factura`     | `28`                                   |
+| `numero_factura` | `B08-RJ-134210458`                     |
+| `trace_id`       | `4c7f2d1c-a4a2-41d9-b55b-ee653003cf89` |
+| Estado final     | `Rechazada`                            |
+| `intentos_envio` | `0`                                    |
+| `xml_generado`   | Persistido                             |
+| `xml_firmado`    | Persistido                             |
 
 Evento final:
 
@@ -2302,16 +3169,16 @@ APROBADO
 
 Factura validada:
 
-| Campo | Valor |
-| ----- | ----- |
-| `id_factura` | `29` |
-| `numero_factura` | `B08-ER-135012548` |
-| `trace_id` | `eedb65e4-346a-4cd4-8ff8-2d5e0c154100` |
-| Estado final | `Error` |
-| `intentos_envio` | `1` |
-| `ultimo_error` | `simulator_server_error` |
-| `xml_generado` | Persistido |
-| `xml_firmado` | Persistido |
+| Campo            | Valor                                  |
+| ---------------- | -------------------------------------- |
+| `id_factura`     | `29`                                   |
+| `numero_factura` | `B08-ER-135012548`                     |
+| `trace_id`       | `eedb65e4-346a-4cd4-8ff8-2d5e0c154100` |
+| Estado final     | `Error`                                |
+| `intentos_envio` | `1`                                    |
+| `ultimo_error`   | `simulator_server_error`               |
+| `xml_generado`   | Persistido                             |
+| `xml_firmado`    | Persistido                             |
 
 Configuración QA usada para acelerar el cierre técnico:
 
@@ -2831,51 +3698,69 @@ HTTP/1.1 202 Accepted
 
 ## 18. Estado por fases
 
-| Fase       | Componente    | Estado                      | Descripción |
-| ---------- | ------------- | --------------------------- | ----------- |
-| DB-00      | Base de datos | Cerrada                     | Bootstrap y estructura documental inicial. |
-| DB-01      | Base de datos | Cerrada                     | Contrato inicial del schema y objetos base. |
-| DB-02      | Base de datos | Cerrada                     | Historial de eventos de factura. |
-| DB-03      | Base de datos | Cerrada                     | PGMQ SQL-only y colas oficiales. |
-| DB-04      | Base de datos | Cerrada                     | Índices técnicos y de consulta. |
-| DB-05      | Base de datos | Cerrada                     | Validación de encolado transaccional. |
-| DB-06      | Base de datos | Cerrada y aprobada          | Evidencia final y cierre del contrato PostgreSQL. |
-| Backend-00 | Backend Rust  | Implementada                | Git y estructura base Rust. |
-| Backend-01 | Backend Rust  | Implementada                | Configuración, PostgreSQL, `GET /health` y `GET /ready`. |
-| Backend-02 | Backend Rust  | Implementada                | Dominio y máquina de estados inicial. |
-| Backend-03 | Backend Rust  | Implementada                | API base de facturas e historial contra contrato DB-06. |
-| Backend-04 | Backend Rust  | Implementada                | PGMQ y encolado transaccional real de `POST /facturas`. |
-| Backend-05 | Backend Rust  | Implementada                | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado. |
-| Backend-06 | Backend Rust  | Implementada                | Generación XML simulada, firma digital simulada, persistencia de `xml_generado`/`xml_firmado`, transición `EnProcesoFirma` -> `Firmada` y evento `firma_digital_simulada`. |
-| Backend-07 | Backend Rust  | Implementada                | Simulador local SET/SIFEN, cliente HTTP, transición `Firmada` -> `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional. |
-| Backend-08 | Backend Rust  | Implementada                | QA local y evidencias técnicas: validaciones `cargo`, seguridad, flujo `Aprobada`, rechazo `Rechazada`, fallo `Error + sifen_dlq` y documentos en `docs/evidencias/`. |
+| Fase       | Componente    | Estado             | Descripción                                                                                                                                                                |
+| ---------- | ------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DB-00      | Base de datos | Cerrada            | Bootstrap y estructura documental inicial.                                                                                                                                 |
+| DB-01      | Base de datos | Cerrada            | Contrato inicial del schema y objetos base.                                                                                                                                |
+| DB-02      | Base de datos | Cerrada            | Historial de eventos de factura.                                                                                                                                           |
+| DB-03      | Base de datos | Cerrada            | PGMQ SQL-only y colas oficiales.                                                                                                                                           |
+| DB-04      | Base de datos | Cerrada            | Índices técnicos y de consulta.                                                                                                                                            |
+| DB-05      | Base de datos | Cerrada            | Validación de encolado transaccional.                                                                                                                                      |
+| DB-06      | Base de datos | Cerrada y aprobada | Evidencia final y cierre del contrato PostgreSQL.                                                                                                                          |
+| Backend-00 | Backend Rust  | Implementada       | Git y estructura base Rust.                                                                                                                                                |
+| Backend-01 | Backend Rust  | Implementada       | Configuración, PostgreSQL, `GET /health` y `GET /ready`.                                                                                                                   |
+| Backend-02 | Backend Rust  | Implementada       | Dominio y máquina de estados inicial.                                                                                                                                      |
+| Backend-03 | Backend Rust  | Implementada       | API base de facturas e historial contra contrato DB-06.                                                                                                                    |
+| Backend-04 | Backend Rust  | Implementada       | PGMQ y encolado transaccional real de `POST /facturas`.                                                                                                                    |
+| Backend-05 | Backend Rust  | Implementada       | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado.                          |
+| Backend-06 | Backend Rust  | Implementada       | Generación XML simulada, firma digital simulada, persistencia de `xml_generado`/`xml_firmado`, transición `EnProcesoFirma` -> `Firmada` y evento `firma_digital_simulada`. |
+| Backend-07 | Backend Rust  | Implementada       | Simulador local SET/SIFEN, cliente HTTP, transición `Firmada` -> `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional.               |
+| Backend-08 | Backend Rust  | Implementada       | QA local y evidencias técnicas: validaciones `cargo`, seguridad, flujo `Aprobada`, rechazo `Rechazada`, fallo `Error + sifen_dlq` y documentos en `docs/evidencias/`.      |
+| Backend-09 | Backend Rust  | Implementada       | Documentación operativa y cierre de portafolio.                                                                                                                            |
 
 ---
 
-## 19. Próxima fase prevista del backend
+## 19. Cierre documental y estado final del backend
 
-Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
+Las fases del backend se completaron preservando el contrato PostgreSQL DB-06 aprobado, sin modificar migraciones, constraints, índices, schemas ni colas físicas desde Rust.
 
-Después de Backend-08, la próxima fase prevista es Backend-09. Esta fase deberá ejecutarse mediante su Mini-SKILL correspondiente y podrá orientarse al cierre operativo y de portafolio del proyecto, por ejemplo:
+Después de Backend-08, se ejecutó y completó Backend-09, orientada al cierre operativo y de portafolio del proyecto. Esta fase consolidó la documentación final necesaria para presentar, ejecutar y revisar técnicamente el backend `sifen-async-bridge`.
 
-- documentación operativa final;
-- guía de ejecución local;
-- decisiones técnicas consolidadas;
-- cierre técnico del backend;
-- revisión final de README, `.env.example` y `tests/README.md`;
-- documentación de endpoints, payloads, worker, colas, simulador, backoff y DLQ;
-- preparación del proyecto para presentación profesional.
+La Fase Backend-09 incorporó y consolidó:
 
-Reglas vigentes para la siguiente fase:
+* documentación operativa final;
+* guía de ejecución local;
+* arquitectura backend;
+* decisiones técnicas consolidadas;
+* guía de testing;
+* cierre técnico del backend;
+* actualización final del `README.md`;
+* revisión de `.env.example`;
+* actualización de `tests/README.md`;
+* documentación de endpoints, payloads, worker, colas, simulador, backoff y DLQ;
+* documentación explícita de la firma XAdES-BES simulada;
+* documentación explícita del simulador SET/SIFEN local no productivo;
+* preparación del proyecto para presentación profesional de portafolio.
 
-- no modificar `database/migrations/` sin aprobación explícita;
-- no alterar el contrato DB-06 desde el backend;
-- no crear colas físicas desde Rust;
-- mantener `FacturaStateService` como único punto autorizado para cambios reales de estado;
-- mantener los procesos oficiales ya validados por Backend-07 y Backend-08;
-- no tratar rechazos funcionales `400/422` como errores técnicos reintentables;
-- referenciar las evidencias de `docs/evidencias/`;
-- cerrar la fase con validaciones, evidencia y commit independiente.
+Reglas preservadas durante el cierre:
+
+* no se modificó `database/migrations/`;
+* no se alteró el contrato DB-06 desde el backend;
+* no se crearon colas físicas desde Rust;
+* se mantuvo `FacturaStateService` como único punto autorizado para cambios reales de estado;
+* se mantuvieron los procesos oficiales ya validados por Backend-07 y Backend-08;
+* los rechazos funcionales `400/422` continúan documentados como no reintentables;
+* se preservaron y referenciaron las evidencias de `docs/evidencias/`;
+* la fase se cerró como documentación operativa y de portafolio, sin agregar funcionalidad nueva.
+
+Estado final:
+
+```text
+Backend-09 completada.
+Backend Rust documentado para ejecución local, revisión técnica y presentación profesional.
+Contrato PostgreSQL DB-06 preservado.
+Proyecto listo para portafolio técnico.
+```
 
 ---
 
@@ -2911,4 +3796,40 @@ La Fase Backend-07 incorpora el simulador local SET/SIFEN, el cliente HTTP de en
 
 La Fase Backend-08 consolida QA local y evidencias técnicas. La fase valida nuevamente `cargo fmt`, `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`; confirma seguridad básica del repositorio; documenta evidencias HTTP y SQL; y valida los flujos `Aprobada`, `Rechazada` y `Error + sifen_dlq`, preservando el contrato PostgreSQL aprobado y sin agregar funcionalidad nueva.
 
-El proyecto queda preparado para continuar con Backend-09 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando hacia documentación operativa y cierre profesional de portafolio.
+La Fase Backend-09 consolida la documentación operativa y el cierre de portafolio del proyecto. La fase organiza y actualiza el `README.md` principal, la guía de ejecución local, la arquitectura backend, las decisiones técnicas, la guía de testing y el documento de cierre técnico; documenta explícitamente que la firma XAdES-BES y el simulador SET/SIFEN son simulados y no productivos; conserva las evidencias generadas en Backend-08; y deja el proyecto preparado para revisión técnica, ejecución local controlada y presentación profesional, preservando el contrato PostgreSQL DB-06 y sin agregar funcionalidad nueva.
+
+
+
+</details>
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## License
+
+Licencia pendiente de definir formalmente en el repositorio.
+
+Si el proyecto incorpora un archivo `LICENSE`, actualizar esta sección y el badge superior con la licencia oficial correspondiente.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Contact
+
+Proyecto desarrollado como parte de un portafolio backend profesional en Rust.
+
+Autor / responsable del proyecto: Ing. Elmer Saucedo.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
+
+---
+
+## Conclusión técnica
+
+`sifen-async-bridge` queda documentado como un backend Rust asíncrono, verificable y presentable profesionalmente. El proyecto demuestra recepción HTTP, persistencia transaccional, PGMQ, worker Tokio, XML simulado, firma simulada, simulador local SET/SIFEN, retry técnico, backoff, DLQ funcional, trazabilidad por `traceId` y una estrategia de QA con pruebas automatizadas y evidencias manuales.
+
+El README conserva la esencia técnica del documento SIFEN original, pero adopta una estructura visual y operativa más cercana al README de referencia usado como patrón.
+
+<p align="right">(<a href="#readme-top">volver arriba</a>)</p>
