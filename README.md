@@ -19,7 +19,7 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación |
 | ------------------------ | --------------------------------- | ----------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust. |
-| Backend Rust             | Implementado hasta Backend-07     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas`, worker asíncrono Tokio, generación XML simulada, firma digital simulada, simulador local SET/SIFEN, cliente HTTP, transición hasta `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional. |
+| Backend Rust             | Implementado hasta Backend-08     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API de facturas, historial, encolado transaccional, worker Tokio, XML, firma simulada, simulador local SET/SIFEN, cliente HTTP, estados `Aprobada`/`Rechazada`/`Error`, retry, backoff, DLQ funcional y QA local con evidencias técnicas consolidadas. |
 | Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante las fases backend. |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `cargo fmt --check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`. |
 
@@ -155,7 +155,7 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consume el contrato PostgreSQL existente.
 
-Hasta Backend-07, el backend incorpora:
+Hasta Backend-08, el backend incorpora:
 
 - estructura base del proyecto Rust;
 - carga segura de configuración mediante `AppConfig`;
@@ -187,9 +187,12 @@ Hasta Backend-07, el backend incorpora:
 - retry técnico con `retry_handler`, backoff exponencial y reencolado en `sifen_jobs`;
 - envío a `sifen_dlq` al superar `SIFEN_MAX_RETRIES`;
 - transición `EnviadaSET` -> `Error` con `proceso_origen = dlq_handler`;
-- pruebas automatizadas de simulador, cliente HTTP, cola, worker, rechazo funcional, retry y DLQ.
+- pruebas automatizadas de simulador, cliente HTTP, cola, worker, rechazo funcional, retry y DLQ;
+- consolidación QA local Backend-08 con `cargo fmt`, `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`;
+- evidencia funcional manual para flujo feliz hasta `Aprobada`, rechazo funcional hasta `Rechazada` y fallo técnico definitivo hasta `Error + sifen_dlq`;
+- documentos de evidencia en `docs/evidencias/` para QA local, HTTP, SQL y resumen de pruebas.
 
-Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06 y Backend-07 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06, Backend-07 y Backend-08 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
 
 En Backend-04, el endpoint `POST /facturas` queda habilitado funcionalmente y ejecuta insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL.
 
@@ -198,6 +201,8 @@ En Backend-05, el worker Tokio consume mensajes de `sifen_jobs`, carga la factur
 En Backend-06, el worker amplía el procesamiento autorizado: genera XML simulado, realiza firma digital simulada, persiste `xml_generado` y `xml_firmado`, transiciona `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`, registra el evento `firma_digital_simulada` y borra el mensaje solo después del éxito completo de la fase.
 
 En Backend-07, el worker completa el envío simulado a SET/SIFEN: envía el XML firmado mediante cliente HTTP al simulador local, transiciona `Firmada` -> `EnviadaSET`, procesa respuestas `200`, `400/422`, `500` y timeout, registra los eventos oficiales `envio_simulador_set`, `simulador_set_respuesta_200`, `simulador_set_rechazo_funcional`, `retry_handler` y `dlq_handler`, reencola fallos técnicos con backoff, y envía a `sifen_dlq` cuando se superan los intentos máximos.
+
+En Backend-08, el proyecto consolida QA local y evidencias técnicas sin introducir funcionalidad nueva. Se ejecuta la suite completa de validaciones `cargo`, se revisa seguridad básica del repositorio, se documentan evidencias HTTP/SQL y se validan los tres flujos principales: `Aprobada`, `Rechazada` y `Error + sifen_dlq`.
 
 ---
 
@@ -329,7 +334,7 @@ SIFEN_DLQ_NAME=sifen_dlq
 
 ```powershell
 copy .env.example .env
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 ### 7.5. Probar endpoints
@@ -600,7 +605,7 @@ cargo test --all-targets OK
 Con el servidor iniciado:
 
 ```powershell
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 Probar en otra consola:
@@ -1094,7 +1099,7 @@ $env:SIFEN_WORKER_ENABLED="true"
 $env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
 $env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
 
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 Resultado observado en logs:
@@ -2115,10 +2120,311 @@ Esto confirma que Backend-07 no modificó `database/`, no alteró migraciones, n
 ---
 
 
-## 14. Reglas de integración entre BD y Backend
+## 14. Backend Fase 08 — QA local y evidencias técnicas
+
+### 14.1. Alcance implementado
+
+La Fase Backend-08 consolida la validación local del backend Rust después de Backend-07. Esta fase no agrega funcionalidad nueva, no modifica migraciones y no cambia el contrato PostgreSQL aprobado.
+
+El alcance implementado incluye:
+
+- ejecución de validaciones `cargo fmt`, `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`;
+- revisión de seguridad básica del repositorio;
+- confirmación de que `certs/certificado_prueba.p12` permanece ignorado por Git;
+- creación de la carpeta `docs/evidencias/`;
+- creación de evidencia QA general;
+- creación de evidencia HTTP;
+- creación de evidencia SQL;
+- creación de resumen de pruebas;
+- validación funcional del flujo feliz hasta `Aprobada`;
+- validación funcional del rechazo funcional hasta `Rechazada`;
+- validación funcional del fallo técnico definitivo hasta `Error + sifen_dlq`;
+- confirmación de eventos cronológicos y `traceId` correlacionable;
+- confirmación de que no se modificaron archivos protegidos de `database/`.
+
+### 14.2. Documentos de evidencia generados
+
+Backend-08 incorpora los siguientes documentos:
+
+```text
+docs/evidencias/
+├── QA_LOCAL_BACKEND_08.md
+├── HTTP_EVIDENCE_BACKEND_08.md
+├── SQL_EVIDENCE_BACKEND_08.md
+└── TEST_SUMMARY_BACKEND_08.md
+```
+
+Propósito de cada documento:
+
+| Documento | Propósito |
+| --------- | --------- |
+| `QA_LOCAL_BACKEND_08.md` | Consolidar el dictamen general de QA local, seguridad, flujos funcionales y resultado de cierre. |
+| `HTTP_EVIDENCE_BACKEND_08.md` | Registrar evidencias HTTP de `/health`, `/ready`, `POST /facturas`, `GET /facturas/{id}` y `GET /facturas/{id}/eventos`. |
+| `SQL_EVIDENCE_BACKEND_08.md` | Registrar evidencias SQL de facturas, eventos, colas y DLQ en la base TEST. |
+| `TEST_SUMMARY_BACKEND_08.md` | Resumir la suite automatizada, comandos cargo y cobertura funcional observada. |
+
+### 14.3. Validaciones cargo ejecutadas
+
+Comandos ejecutados:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+cargo fmt                 OK
+cargo fmt --check         OK
+cargo check               OK
+cargo clippy -D warnings  OK
+cargo test --all-targets  OK
+```
+
+Suite visible ejecutada:
+
+```text
+src/lib.rs                         39 tests OK
+src/main.rs                         0 tests OK
+src/bin/sifen_simulator.rs          3 tests OK
+tests/api.rs                        3 tests OK
+tests/integration.rs                1 test OK
+tests/queue.rs                      3 tests OK
+tests/simulator.rs                  5 tests OK
+tests/worker.rs                     6 tests OK
+Total visible                      60 tests OK
+```
+
+### 14.4. Revisión de seguridad
+
+Se ejecutó inspección local sobre variables, placeholders, certificados y archivos sensibles.
+
+Resultado principal:
+
+```text
+certs/certificado_prueba.p12 ignorado por Git
+certs/.gitkeep versionado
+sin dumps/backups detectados
+sin claves privadas versionadas detectadas
+```
+
+Confirmación Git:
+
+```text
+!! certs/certificado_prueba.p12
+certs/.gitkeep
+.gitignore:28:*.p12     certs/certificado_prueba.p12
+```
+
+Dictamen:
+
+```text
+APROBADO
+```
+
+### 14.5. Flujo feliz validado — `Aprobada`
+
+Factura validada:
+
+| Campo | Valor |
+| ----- | ----- |
+| `id_factura` | `27` |
+| `numero_factura` | `B08-OK-133612507` |
+| `trace_id` | `7d6368d4-f9ff-4323-a7bd-fb7cd2b08af9` |
+| Estado final | `Aprobada` |
+| `intentos_envio` | `0` |
+| `xml_generado` | Persistido |
+| `xml_firmado` | Persistido |
+
+Secuencia de eventos:
+
+```text
+Recibida        -> api_recepcion
+EnProcesoFirma  -> worker_pgmq
+Firmada         -> firma_digital_simulada
+EnviadaSET      -> envio_simulador_set
+Aprobada        -> simulador_set_respuesta_200
+```
+
+Validación de colas:
+
+```text
+sifen_jobs = 0 filas para factura 27
+sifen_dlq  = 0 filas para factura 27
+```
+
+Dictamen:
+
+```text
+APROBADO
+```
+
+### 14.6. Rechazo funcional validado — `Rechazada`
+
+Factura validada:
+
+| Campo | Valor |
+| ----- | ----- |
+| `id_factura` | `28` |
+| `numero_factura` | `B08-RJ-134210458` |
+| `trace_id` | `4c7f2d1c-a4a2-41d9-b55b-ee653003cf89` |
+| Estado final | `Rechazada` |
+| `intentos_envio` | `0` |
+| `xml_generado` | Persistido |
+| `xml_firmado` | Persistido |
+
+Evento final:
+
+```text
+proceso_origen = simulador_set_rechazo_funcional
+error_codigo   = HTTP_422
+error_detalle  = simulator_functional_rejection
+```
+
+Validación de colas:
+
+```text
+sifen_jobs = 0 filas para factura 28
+sifen_dlq  = 0 filas para factura 28
+```
+
+Dictamen:
+
+```text
+APROBADO
+```
+
+### 14.7. Fallo técnico definitivo validado — `Error + sifen_dlq`
+
+Factura validada:
+
+| Campo | Valor |
+| ----- | ----- |
+| `id_factura` | `29` |
+| `numero_factura` | `B08-ER-135012548` |
+| `trace_id` | `eedb65e4-346a-4cd4-8ff8-2d5e0c154100` |
+| Estado final | `Error` |
+| `intentos_envio` | `1` |
+| `ultimo_error` | `simulator_server_error` |
+| `xml_generado` | Persistido |
+| `xml_firmado` | Persistido |
+
+Configuración QA usada para acelerar el cierre técnico:
+
+```text
+SIFEN_MAX_RETRIES=1
+SIFEN_SIMULATOR_MODE=error
+```
+
+Evento final:
+
+```text
+proceso_origen = dlq_handler
+intento        = 1
+error_codigo   = SIMULATOR_TECHNICAL_FAILURE_MAX_RETRIES
+error_detalle  = simulator_server_error
+```
+
+Payload observado en `sifen_dlq`:
+
+```json
+{
+  "reason": "simulator_server_error",
+  "attempt": 1,
+  "traceId": "eedb65e4-346a-4cd4-8ff8-2d5e0c154100",
+  "failedAt": "2026-06-05T19:50:12.809895700Z",
+  "facturaId": 29
+}
+```
+
+Validación de colas:
+
+```text
+sifen_jobs = 0 filas para factura 29
+sifen_dlq  = 1 fila para factura 29
+```
+
+Dictamen:
+
+```text
+APROBADO
+```
+
+### 14.8. Logs técnicos relevantes
+
+Simulador en modo `error`:
+
+```text
+Simulador local SET/SIFEN iniciado address=127.0.0.1:9090 simulator_mode="error"
+Solicitud recibida por simulador local SET/SIFEN factura_id=29 trace_id=eedb65e4-346a-4cd4-8ff8-2d5e0c154100 xml_len=464 simulator_mode="error"
+```
+
+Backend con worker y DLQ:
+
+```text
+Factura recibida y encolada transaccionalmente
+Mensaje leido desde sifen_jobs
+Factura transicionada a EnProcesoFirma
+Factura firmada correctamente
+Fallo tecnico supero el maximo de intentos; factura enviada a DLQ
+Mensaje procesado correctamente por worker SIFEN
+```
+
+### 14.9. Fuera de alcance preservado
+
+Backend-08 no implementa:
+
+- nuevas funcionalidades de negocio;
+- nuevas tablas o migraciones;
+- nuevos estados de factura;
+- nuevos procesos de origen;
+- nuevas colas;
+- autenticación;
+- frontend;
+- reproceso manual de DLQ;
+- integración real con SET/SIFEN;
+- firma productiva.
+
+### 14.10. Validaciones de cierre Backend-08
+
+Validaciones ejecutadas después de incorporar los documentos de evidencia:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo clippy -- -D warnings
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+cargo fmt                 OK
+cargo fmt --check         OK
+cargo check               OK
+cargo clippy -D warnings  OK
+cargo test --all-targets  OK
+```
+
+Estado de cierre:
+
+```text
+Backend-08 APROBADO.
+QA local y evidencias técnicas consolidadas.
+Contrato PostgreSQL preservado sin modificaciones.
+```
+
+---
+
+## 15. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06 y Backend-07.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06, Backend-07 y Backend-08.
 - No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de fases backend.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
@@ -2131,13 +2437,15 @@ Esto confirma que Backend-07 no modificó `database/`, no alteró migraciones, n
 - Backend-06 puede generar XML simulado, firmar de forma simulada, persistir `xml_generado` y `xml_firmado`, transicionar a `Firmada` y borrar mensajes procesados.
 - Backend-06 no debe implementar envío al simulador, backoff, reintentos técnicos ni DLQ funcional.
 - Backend-07 puede implementar envío al simulador local, cliente HTTP, backoff, reintentos técnicos y DLQ funcional, sin modificar el contrato PostgreSQL.
+- Backend-08 puede consolidar QA local, evidencias HTTP/SQL/testing y documentación de cierre de fase, sin agregar funcionalidad nueva ni modificar el contrato PostgreSQL.
 - Backend-07 debe respetar las colas oficiales `sifen_jobs` y `sifen_dlq`, sin crear colas desde Rust.
+- Backend-08 debe preservar los archivos protegidos de `database/` y guardar evidencias fuera de la carpeta de contrato PostgreSQL, por ejemplo en `docs/evidencias/`.
 - La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 15. Configuración de entorno
+## 16. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
@@ -2181,7 +2489,7 @@ $env:SIFEN_QUEUE_NAME="sifen_jobs"
 $env:SIFEN_DLQ_NAME="sifen_dlq"
 $env:SIFEN_WORKER_ENABLED="false"
 
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 > No versionar credenciales reales. Ajustar usuario y contraseña localmente según el ambiente.
@@ -2201,7 +2509,7 @@ $env:SIFEN_WORKER_ENABLED="true"
 $env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
 $env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
 
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 > Usar credenciales reales únicamente en variables de entorno locales no versionadas.
@@ -2226,7 +2534,7 @@ $env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
 $env:SIFEN_CERT_PATH="./certs/certificado_prueba.p12"
 $env:SIFEN_CERT_PASSWORD="changeit"
 
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 > `SIFEN_CERT_PASSWORD=changeit` es un valor local de prueba. No usar certificados ni contraseñas productivas en este proyecto.
@@ -2263,7 +2571,7 @@ $env:SIFEN_CERT_PASSWORD="changeit"
 $env:SIFEN_SIMULATOR_URL="http://127.0.0.1:9090/recepcion"
 $env:SIFEN_SIMULATOR_TIMEOUT_SECONDS="10"
 
-cargo run
+cargo run --bin sifen-async-bridge
 ```
 
 Para validar modos del simulador:
@@ -2278,11 +2586,11 @@ $env:SIFEN_SIMULATOR_MODE="timeout"   # timeout -> retry o DLQ
 
 ---
 
-## 16. Validaciones de cierre del backend
+## 17. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 16.1. Validaciones generales
+### 17.1. Validaciones generales
 
 ```powershell
 cargo fmt
@@ -2292,7 +2600,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 16.2. Evidencia esperada de Backend-00
+### 17.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -2306,7 +2614,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 16.3. Evidencia esperada de Backend-01
+### 17.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -2322,7 +2630,7 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 16.4. Evidencia esperada de Backend-02
+### 17.4. Evidencia esperada de Backend-02
 
 ```text
 Backend-02:
@@ -2338,7 +2646,7 @@ Backend-02:
 - cargo test --all-targets OK.
 ```
 
-### 16.5. Evidencia esperada de Backend-03
+### 17.5. Evidencia esperada de Backend-03
 
 ```text
 Backend-03:
@@ -2360,7 +2668,7 @@ Backend-03:
 - validación manual GET /facturas/1/eventos OK.
 ```
 
-### 16.6. Evidencia esperada de Backend-04
+### 17.6. Evidencia esperada de Backend-04
 
 ```text
 Backend-04:
@@ -2383,7 +2691,7 @@ Backend-04:
 ```
 
 
-### 16.7. Evidencia esperada de Backend-05
+### 17.7. Evidencia esperada de Backend-05
 
 ```text
 Backend-05:
@@ -2408,7 +2716,7 @@ Backend-05:
 ```
 
 
-### 16.8. Evidencia esperada de Backend-06
+### 17.8. Evidencia esperada de Backend-06
 
 ```text
 Backend-06:
@@ -2436,7 +2744,7 @@ Backend-06:
 ```
 
 
-### 16.9. Evidencia esperada de Backend-07
+### 17.9. Evidencia esperada de Backend-07
 
 ```text
 Backend-07:
@@ -2462,7 +2770,7 @@ Backend-07:
 - pruebas reales success, reject y error_dlq ejecutadas contra PostgreSQL TEST y simulador local.
 ```
 
-### 16.10. Validación real contra DB-06 en TEST
+### 17.10. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -2485,7 +2793,7 @@ cargo test --test worker -- --nocapture
 
 > Esta validación debe ejecutarse únicamente en un ambiente local o de prueba preparado para verificar el contrato DB-06.
 
-### 16.11. Prueba manual de `POST /facturas` contra TEST
+### 17.11. Prueba manual de `POST /facturas` contra TEST
 
 Con el servidor iniciado contra TEST:
 
@@ -2521,7 +2829,7 @@ HTTP/1.1 202 Accepted
 
 ---
 
-## 17. Estado por fases
+## 18. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción |
 | ---------- | ------------- | --------------------------- | ----------- |
@@ -2540,22 +2848,23 @@ HTTP/1.1 202 Accepted
 | Backend-05 | Backend Rust  | Implementada                | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado. |
 | Backend-06 | Backend Rust  | Implementada                | Generación XML simulada, firma digital simulada, persistencia de `xml_generado`/`xml_firmado`, transición `EnProcesoFirma` -> `Firmada` y evento `firma_digital_simulada`. |
 | Backend-07 | Backend Rust  | Implementada                | Simulador local SET/SIFEN, cliente HTTP, transición `Firmada` -> `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional. |
+| Backend-08 | Backend Rust  | Implementada                | QA local y evidencias técnicas: validaciones `cargo`, seguridad, flujo `Aprobada`, rechazo `Rechazada`, fallo `Error + sifen_dlq` y documentos en `docs/evidencias/`. |
 
 ---
 
-## 18. Próxima fase prevista del backend
+## 19. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-Después de Backend-07, la próxima fase prevista es Backend-08. Esta fase deberá ejecutarse mediante su Mini-SKILL correspondiente y podrá orientarse, según la planificación del proyecto, a robustecer la operación posterior al simulador, por ejemplo:
+Después de Backend-08, la próxima fase prevista es Backend-09. Esta fase deberá ejecutarse mediante su Mini-SKILL correspondiente y podrá orientarse al cierre operativo y de portafolio del proyecto, por ejemplo:
 
-- separación operativa de binarios si corresponde;
-- endurecimiento del worker continuo;
-- observabilidad básica;
-- validaciones de operación;
-- pruebas e2e adicionales;
-- preparación para documentación o cierre de ciclo asíncrono;
-- cualquier otro alcance definido por el Mini-SKILL Backend-08.
+- documentación operativa final;
+- guía de ejecución local;
+- decisiones técnicas consolidadas;
+- cierre técnico del backend;
+- revisión final de README, `.env.example` y `tests/README.md`;
+- documentación de endpoints, payloads, worker, colas, simulador, backoff y DLQ;
+- preparación del proyecto para presentación profesional.
 
 Reglas vigentes para la siguiente fase:
 
@@ -2563,13 +2872,14 @@ Reglas vigentes para la siguiente fase:
 - no alterar el contrato DB-06 desde el backend;
 - no crear colas físicas desde Rust;
 - mantener `FacturaStateService` como único punto autorizado para cambios reales de estado;
-- mantener los procesos oficiales ya validados por Backend-07;
+- mantener los procesos oficiales ya validados por Backend-07 y Backend-08;
 - no tratar rechazos funcionales `400/422` como errores técnicos reintentables;
+- referenciar las evidencias de `docs/evidencias/`;
 - cerrar la fase con validaciones, evidencia y commit independiente.
 
 ---
 
-## 19. Criterios de seguridad del repositorio
+## 20. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -2579,7 +2889,7 @@ Reglas vigentes para la siguiente fase:
 
 ---
 
-## 20. Estado actual resumido
+## 21. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
@@ -2599,4 +2909,6 @@ La Fase Backend-06 incorpora la generación XML simulada y la firma digital simu
 
 La Fase Backend-07 incorpora el simulador local SET/SIFEN, el cliente HTTP de envío, la transición `Firmada` -> `EnviadaSET`, el procesamiento de respuestas `200`, `400/422`, `500` y timeout, el retry técnico con backoff y el envío a `sifen_dlq` al superar intentos máximos. La fase valida `Aprobada`, `Rechazada` sin DLQ, retry con `retry_handler`, y `Error + dlq_handler`, manteniendo intacto el contrato PostgreSQL aprobado.
 
-El proyecto queda preparado para continuar con Backend-08 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando de forma controlada sobre la operación posterior al simulador local SET/SIFEN.
+La Fase Backend-08 consolida QA local y evidencias técnicas. La fase valida nuevamente `cargo fmt`, `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`; confirma seguridad básica del repositorio; documenta evidencias HTTP y SQL; y valida los flujos `Aprobada`, `Rechazada` y `Error + sifen_dlq`, preservando el contrato PostgreSQL aprobado y sin agregar funcionalidad nueva.
+
+El proyecto queda preparado para continuar con Backend-09 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando hacia documentación operativa y cierre profesional de portafolio.
