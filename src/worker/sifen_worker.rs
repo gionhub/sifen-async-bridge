@@ -1,4 +1,4 @@
-﻿use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use tokio::time::sleep;
 use tracing::{error, info, warn};
@@ -9,7 +9,14 @@ use crate::{
     domain::{estado_factura::EstadoFactura, proceso_origen::ProcesoOrigen},
     error::AppError,
     infrastructure::{
-        db::factura_repository::FacturaRepository,
+        db::{
+            factura_evento_repository::FacturaEventoRepository,
+            factura_repository::FacturaRepository,
+        },
+        http::sifen_simulator_client::{
+            calcular_backoff_seconds, SifenSimulatorClient, SimulatorOutcome, SimulatorRequest,
+        },
+        queue::pgmq_queue::{DlqPayload, FacturaJobPayload},
         signer::xades_simulated_signer::{XadesSimulatedSigner, XadesSimulatedSignerConfig},
         xml::factura_xml_builder::{FacturaXmlBuilder, FacturaXmlData},
     },
@@ -190,14 +197,15 @@ impl SifenWorker {
                 );
             }
             EstadoFactura::Firmada => {
-                self.state.queue.delete(&self.state.pool, msg_id).await?;
-
-                return Ok(ProcessOnceResult::Skipped {
-                    factura_id: Some(factura_id),
+                info!(
+                    trace_id = %trace_id,
+                    factura_id,
                     msg_id,
-                    reason: "Factura ya firmada; mensaje descartado de forma controlada."
-                        .to_string(),
-                });
+                    attempt,
+                    estado_actual = %EstadoFactura::Firmada,
+                    operation = "worker_process_once",
+                    "Factura ya esta Firmada; se continua con envio al simulador SET/SIFEN"
+                );
             }
             _ => {
                 warn!(
@@ -260,8 +268,6 @@ impl SifenWorker {
 
         tx.commit().await.map_err(AppError::from)?;
 
-        self.state.queue.delete(&self.state.pool, msg_id).await?;
-
         info!(
             trace_id = %trace_id,
             factura_id,
@@ -274,6 +280,259 @@ impl SifenWorker {
             "Factura firmada correctamente por worker SIFEN"
         );
 
-        Ok(ProcessOnceResult::Processed { factura_id, msg_id })
+        self.enviar_factura_firmada_al_simulador(factura_id, msg_id, attempt, trace_id, xml_firmado)
+            .await
+    }
+
+    async fn enviar_factura_firmada_al_simulador(
+        &self,
+        factura_id: i64,
+        msg_id: i64,
+        attempt: i32,
+        trace_id: uuid::Uuid,
+        xml_firmado: String,
+    ) -> Result<ProcessOnceResult, AppError> {
+        let mut tx = self.state.pool.begin().await.map_err(AppError::from)?;
+
+        FacturaStateService::transicionar_estado_factura(
+            &mut tx,
+            factura_id,
+            EstadoFactura::Firmada,
+            EstadoFactura::EnviadaSET,
+            ProcesoOrigen::EnvioSimuladorSet,
+            "Factura firmada enviada al simulador local SET/SIFEN.",
+            Some(attempt),
+            None,
+            None,
+            trace_id,
+        )
+        .await?;
+
+        tx.commit().await.map_err(AppError::from)?;
+
+        let client = SifenSimulatorClient::new(
+            self.state.config.sifen_simulator_url.clone(),
+            self.state.config.sifen_simulator_timeout_seconds,
+        )?;
+
+        let outcome = client
+            .enviar_xml_firmado(
+                SimulatorRequest {
+                    factura_id,
+                    trace_id,
+                    xml_firmado,
+                },
+                trace_id,
+            )
+            .await?;
+
+        match outcome {
+            SimulatorOutcome::Accepted => {
+                let mut tx = self.state.pool.begin().await.map_err(AppError::from)?;
+
+                FacturaRepository::limpiar_error_envio(&mut tx, factura_id).await?;
+
+                FacturaStateService::transicionar_estado_factura(
+                    &mut tx,
+                    factura_id,
+                    EstadoFactura::EnviadaSET,
+                    EstadoFactura::Aprobada,
+                    ProcesoOrigen::SimuladorSetRespuesta200,
+                    "Factura aprobada por simulador local SET/SIFEN con respuesta 200 OK.",
+                    Some(attempt),
+                    None,
+                    None,
+                    trace_id,
+                )
+                .await?;
+
+                tx.commit().await.map_err(AppError::from)?;
+
+                self.state.queue.delete(&self.state.pool, msg_id).await?;
+
+                info!(
+                    trace_id = %trace_id,
+                    factura_id,
+                    msg_id,
+                    attempt,
+                    estado_anterior = %EstadoFactura::EnviadaSET,
+                    estado_nuevo = %EstadoFactura::Aprobada,
+                    proceso_origen = %ProcesoOrigen::SimuladorSetRespuesta200,
+                    operation = "send_to_sifen_simulator",
+                    "Factura aprobada por simulador local SET/SIFEN"
+                );
+
+                Ok(ProcessOnceResult::Processed { factura_id, msg_id })
+            }
+            SimulatorOutcome::Rejected { status, reason } => {
+                let mut tx = self.state.pool.begin().await.map_err(AppError::from)?;
+
+                FacturaRepository::registrar_intento_envio(&mut tx, factura_id, attempt, &reason)
+                    .await?;
+
+                FacturaStateService::transicionar_estado_factura(
+                    &mut tx,
+                    factura_id,
+                    EstadoFactura::EnviadaSET,
+                    EstadoFactura::Rechazada,
+                    ProcesoOrigen::SimuladorSetRechazoFuncional,
+                    "Factura rechazada funcionalmente por simulador local SET/SIFEN.",
+                    Some(attempt),
+                    Some(&format!("HTTP_{status}")),
+                    Some(&reason),
+                    trace_id,
+                )
+                .await?;
+
+                tx.commit().await.map_err(AppError::from)?;
+
+                self.state.queue.delete(&self.state.pool, msg_id).await?;
+
+                warn!(
+                    trace_id = %trace_id,
+                    factura_id,
+                    msg_id,
+                    attempt,
+                    simulator_status = status,
+                    reason = %reason,
+                    estado_anterior = %EstadoFactura::EnviadaSET,
+                    estado_nuevo = %EstadoFactura::Rechazada,
+                    proceso_origen = %ProcesoOrigen::SimuladorSetRechazoFuncional,
+                    operation = "send_to_sifen_simulator",
+                    "Factura rechazada funcionalmente por simulador local SET/SIFEN; no se reintentara ni se enviara a DLQ"
+                );
+
+                Ok(ProcessOnceResult::Processed { factura_id, msg_id })
+            }
+            SimulatorOutcome::TechnicalFailure { reason } => {
+                let next_attempt = attempt + 1;
+                let max_retries =
+                    i32::try_from(self.state.config.sifen_max_retries).map_err(|_| {
+                        AppError::internal_with_message(
+                            "No fue posible convertir SIFEN_MAX_RETRIES a entero valido.",
+                        )
+                    })?;
+
+                let mut tx = self.state.pool.begin().await.map_err(AppError::from)?;
+
+                FacturaRepository::registrar_intento_envio(
+                    &mut tx,
+                    factura_id,
+                    next_attempt,
+                    &reason,
+                )
+                .await?;
+
+                if next_attempt >= max_retries {
+                    let dlq_payload = DlqPayload {
+                        factura_id,
+                        trace_id,
+                        attempt: next_attempt,
+                        failed_at: chrono::Utc::now(),
+                        reason: reason.clone(),
+                    };
+
+                    FacturaStateService::transicionar_estado_factura(
+                        &mut tx,
+                        factura_id,
+                        EstadoFactura::EnviadaSET,
+                        EstadoFactura::Error,
+                        ProcesoOrigen::DlqHandler,
+                        "Factura enviada a DLQ tras superar los intentos maximos por fallo tecnico del simulador local SET/SIFEN.",
+                        Some(next_attempt),
+                        Some("SIMULATOR_TECHNICAL_FAILURE_MAX_RETRIES"),
+                        Some(&reason),
+                        trace_id,
+                    )
+                    .await?;
+
+                    let dlq_msg_id = self
+                        .state
+                        .queue
+                        .send_to_dlq_in_tx(&mut tx, &self.state.config.sifen_dlq_name, &dlq_payload)
+                        .await?;
+
+                    tx.commit().await.map_err(AppError::from)?;
+
+                    self.state.queue.delete(&self.state.pool, msg_id).await?;
+
+                    error!(
+                        trace_id = %trace_id,
+                        factura_id,
+                        msg_id,
+                        dlq_msg_id,
+                        attempt,
+                        next_attempt,
+                        max_retries,
+                        reason = %reason,
+                        estado_anterior = %EstadoFactura::EnviadaSET,
+                        estado_nuevo = %EstadoFactura::Error,
+                        proceso_origen = %ProcesoOrigen::DlqHandler,
+                        operation = "send_to_sifen_simulator",
+                        "Fallo tecnico supero el maximo de intentos; factura enviada a DLQ"
+                    );
+
+                    return Ok(ProcessOnceResult::Processed { factura_id, msg_id });
+                }
+
+                let backoff_seconds = calcular_backoff_seconds(next_attempt as u32);
+
+                let delay_seconds = i32::try_from(backoff_seconds).map_err(|_| {
+                    AppError::internal_with_message(
+                        "No fue posible convertir el backoff tecnico a segundos.",
+                    )
+                })?;
+
+                let current_payload = FacturaJobPayload {
+                    factura_id,
+                    trace_id,
+                    attempt,
+                    created_at: chrono::Utc::now(),
+                };
+
+                let retry_payload = FacturaJobPayload::retry_from(&current_payload, next_attempt)?;
+
+                FacturaEventoRepository::insert_evento_informativo(
+                    &mut tx,
+                    factura_id,
+                    EstadoFactura::EnviadaSET,
+                    ProcesoOrigen::RetryHandler,
+                    "Fallo tecnico del simulador local SET/SIFEN; se reencola factura para reintento con backoff.",
+                    Some(next_attempt),
+                    Some("SIMULATOR_TECHNICAL_FAILURE"),
+                    Some(&reason),
+                    trace_id,
+                )
+                .await?;
+
+                let retry_msg_id = self
+                    .state
+                    .queue
+                    .send_retry_in_tx(&mut tx, &retry_payload, delay_seconds)
+                    .await?;
+
+                tx.commit().await.map_err(AppError::from)?;
+
+                self.state.queue.delete(&self.state.pool, msg_id).await?;
+
+                warn!(
+                    trace_id = %trace_id,
+                    factura_id,
+                    msg_id,
+                    retry_msg_id,
+                    attempt,
+                    next_attempt,
+                    max_retries,
+                    backoff_seconds,
+                    reason = %reason,
+                    estado_actual = %EstadoFactura::EnviadaSET,
+                    proceso_origen = %ProcesoOrigen::RetryHandler,
+                    operation = "send_to_sifen_simulator",
+                    "Fallo tecnico recibido; factura reencolada para reintento con backoff"
+                );
+
+                Ok(ProcessOnceResult::Processed { factura_id, msg_id })
+            }
+        }
     }
 }

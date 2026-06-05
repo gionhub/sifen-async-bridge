@@ -19,7 +19,7 @@ La base de datos funciona como contrato físico y fuente de verdad para el backe
 | Componente               | Estado                            | Observación |
 | ------------------------ | --------------------------------- | ----------- |
 | Base de datos PostgreSQL | Cerrada hasta DB-06               | Contrato aprobado para consumo desde backend Rust. |
-| Backend Rust             | Implementado hasta Backend-06     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas`, worker asíncrono Tokio, generación XML simulada, firma digital simulada y transición hasta `Firmada`. |
+| Backend Rust             | Implementado hasta Backend-07     | Configuración, `PgPool`, `/health`, `/ready`, dominio, máquina de estados, API base de facturas, historial, encolado transaccional real de `POST /facturas`, worker asíncrono Tokio, generación XML simulada, firma digital simulada, simulador local SET/SIFEN, cliente HTTP, transición hasta `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional. |
 | Migraciones SQL          | Cerradas para el contrato inicial | No deben modificarse durante las fases backend. |
 | Validaciones backend     | Disponibles para ejecución local  | Deben ejecutarse con `cargo check`, `cargo fmt --check`, `cargo clippy -- -D warnings` y `cargo test --all-targets`. |
 
@@ -155,7 +155,7 @@ El contrato PostgreSQL DB-00 a DB-06 queda aprobado para consumo posterior desde
 
 El backend Rust representa la capa de aplicación que consume el contrato PostgreSQL existente.
 
-Hasta Backend-06, el backend incorpora:
+Hasta Backend-07, el backend incorpora:
 
 - estructura base del proyecto Rust;
 - carga segura de configuración mediante `AppConfig`;
@@ -178,14 +178,26 @@ Hasta Backend-06, el backend incorpora:
 - transición `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`;
 - registro de evento histórico `firma_digital_simulada`;
 - borrado controlado del mensaje PGMQ únicamente después de completar el procesamiento autorizado por Backend-06.
+- simulador local SET/SIFEN ejecutable como binario independiente `sifen_simulator`;
+- cliente HTTP `reqwest` para enviar XML firmado al simulador;
+- transición `Firmada` -> `EnviadaSET` mediante `FacturaStateService`;
+- manejo de respuesta `200 OK` como `Aprobada` con `proceso_origen = simulador_set_respuesta_200`;
+- manejo de respuestas `400/422` como `Rechazada` sin retry ni DLQ con `proceso_origen = simulador_set_rechazo_funcional`;
+- manejo de `500`, timeout o fallo de conexión como fallo técnico reintentable;
+- retry técnico con `retry_handler`, backoff exponencial y reencolado en `sifen_jobs`;
+- envío a `sifen_dlq` al superar `SIFEN_MAX_RETRIES`;
+- transición `EnviadaSET` -> `Error` con `proceso_origen = dlq_handler`;
+- pruebas automatizadas de simulador, cliente HTTP, cola, worker, rechazo funcional, retry y DLQ.
 
-Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05 y Backend-06 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
+Durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06 y Backend-07 no se modifica la carpeta `database/`, no se ejecutan migraciones, no se crean colas desde backend y no se agregan objetos propios en `public`.
 
 En Backend-04, el endpoint `POST /facturas` queda habilitado funcionalmente y ejecuta insert de factura, registro de evento inicial y enqueue en `sifen_jobs` dentro de una misma transacción SQL.
 
 En Backend-05, el worker Tokio consume mensajes de `sifen_jobs`, carga la factura relacionada, ejecuta la transición `Recibida` -> `EnProcesoFirma` mediante `FacturaStateService`, registra el evento `worker_pgmq` y borra el mensaje únicamente después del procesamiento exitoso autorizado por la fase.
 
 En Backend-06, el worker amplía el procesamiento autorizado: genera XML simulado, realiza firma digital simulada, persiste `xml_generado` y `xml_firmado`, transiciona `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`, registra el evento `firma_digital_simulada` y borra el mensaje solo después del éxito completo de la fase.
+
+En Backend-07, el worker completa el envío simulado a SET/SIFEN: envía el XML firmado mediante cliente HTTP al simulador local, transiciona `Firmada` -> `EnviadaSET`, procesa respuestas `200`, `400/422`, `500` y timeout, registra los eventos oficiales `envio_simulador_set`, `simulador_set_respuesta_200`, `simulador_set_rechazo_funcional`, `retry_handler` y `dlq_handler`, reencola fallos técnicos con backoff, y envía a `sifen_dlq` cuando se superan los intentos máximos.
 
 ---
 
@@ -1579,10 +1591,534 @@ Backend-06 no implementa:
 
 ---
 
-## 13. Reglas de integración entre BD y Backend
+
+## 13. Backend Fase 07 — Simulador SET/SIFEN, cliente HTTP, resiliencia y DLQ
+
+### 13.1. Alcance implementado
+
+La Fase Backend-07 incorpora el simulador local SET/SIFEN, el cliente HTTP de envío del XML firmado, la transición hacia `EnviadaSET`, el procesamiento de respuestas funcionales y técnicas, y la resiliencia del flujo asíncrono mediante retry, backoff y DLQ.
+
+El alcance implementado incluye:
+
+- incorporación de `reqwest` con `rustls-tls` y soporte JSON;
+- creación del módulo `src/infrastructure/http/`;
+- creación de `src/infrastructure/http/sifen_simulator_client.rs`;
+- creación del binario local `src/bin/sifen_simulator.rs`;
+- implementación del simulador local SET/SIFEN con modos `success`, `reject`, `reject400`, `error` y `timeout`;
+- endpoint local del simulador `GET /health`;
+- endpoint local del simulador `POST /recepcion`;
+- cliente HTTP `SifenSimulatorClient` para enviar el XML firmado;
+- DTO interno `SimulatorRequest`;
+- resultado tipado `SimulatorOutcome`;
+- mapeo de `200 OK` hacia `Accepted`;
+- mapeo de `400/422` hacia `Rejected`;
+- mapeo de `500`, timeout y errores de conexión hacia `TechnicalFailure`;
+- transición `Firmada` -> `EnviadaSET` con `proceso_origen = envio_simulador_set`;
+- transición `EnviadaSET` -> `Aprobada` con `proceso_origen = simulador_set_respuesta_200`;
+- transición `EnviadaSET` -> `Rechazada` con `proceso_origen = simulador_set_rechazo_funcional`;
+- manejo de rechazo funcional `400/422` sin retry y sin DLQ;
+- retry técnico con `proceso_origen = retry_handler`;
+- cálculo de backoff exponencial controlado;
+- reencolado del job en `sifen_jobs` con `attempt + 1`;
+- payload de DLQ `DlqPayload`;
+- envío a `sifen_dlq` al superar `SIFEN_MAX_RETRIES`;
+- transición `EnviadaSET` -> `Error` con `proceso_origen = dlq_handler`;
+- pruebas automatizadas para cliente HTTP, simulador, payloads de cola, retry, rechazo funcional y DLQ;
+- validaciones reales contra PostgreSQL TEST y simulador local.
+
+### 13.2. Flujo funcional implementado
+
+El flujo completo autorizado en Backend-07 queda definido así:
+
+```text
+pgmq.read('sifen_jobs', visibility_timeout, 1)
+→ deserializar FacturaJobPayload
+→ cargar factura desde sifen.facturas
+→ si está en Recibida:
+    Recibida -> EnProcesoFirma
+→ generar XML simulado
+→ firmar XML de forma simulada
+→ EnProcesoFirma -> Firmada
+→ Firmada -> EnviadaSET
+→ enviar XML firmado al simulador local SET/SIFEN
+→ evaluar respuesta:
+    200:
+      EnviadaSET -> Aprobada
+      proceso_origen = simulador_set_respuesta_200
+      delete del mensaje original
+    400/422:
+      EnviadaSET -> Rechazada
+      proceso_origen = simulador_set_rechazo_funcional
+      sin retry
+      sin DLQ
+      delete del mensaje original
+    500/timeout/conexión:
+      si next_attempt < SIFEN_MAX_RETRIES:
+        EnviadaSET -> EnviadaSET
+        proceso_origen = retry_handler
+        reencolar en sifen_jobs con attempt + 1 y backoff
+        delete del mensaje original
+      si next_attempt >= SIFEN_MAX_RETRIES:
+        EnviadaSET -> Error
+        proceso_origen = dlq_handler
+        enviar payload a sifen_dlq
+        delete del mensaje original
+```
+
+Todas las transiciones reales de estado continúan pasando por `FacturaStateService`.
+
+### 13.3. Simulador local SET/SIFEN
+
+El simulador local se implementa como binario independiente:
+
+```text
+src/bin/sifen_simulator.rs
+```
+
+Variables principales del simulador:
+
+```env
+SIFEN_SIMULATOR_HOST=127.0.0.1
+SIFEN_SIMULATOR_PORT=9090
+SIFEN_SIMULATOR_MODE=success
+```
+
+Modos soportados:
+
+| Modo | Respuesta simulada | Uso |
+| ---- | ------------------ | --- |
+| `success` | `200 OK` | Simular aceptación funcional. |
+| `reject` | `422 Unprocessable Entity` | Simular rechazo funcional. |
+| `reject400` | `400 Bad Request` | Simular rechazo funcional alternativo. |
+| `error` | `500 Internal Server Error` | Simular fallo técnico reintentable. |
+| `timeout` | Respuesta demorada | Simular timeout del cliente HTTP. |
+
+Ejecutar simulador en modo `success`:
+
+```powershell
+$env:SIFEN_SIMULATOR_HOST="127.0.0.1"
+$env:SIFEN_SIMULATOR_PORT="9090"
+$env:SIFEN_SIMULATOR_MODE="success"
+
+cargo run --bin sifen_simulator
+```
+
+Ejecutar simulador en modo `error`:
+
+```powershell
+$env:SIFEN_SIMULATOR_HOST="127.0.0.1"
+$env:SIFEN_SIMULATOR_PORT="9090"
+$env:SIFEN_SIMULATOR_MODE="error"
+
+cargo run --bin sifen_simulator
+```
+
+Validar salud del simulador:
+
+```powershell
+curl.exe -i http://127.0.0.1:9090/health
+```
+
+Respuesta esperada en modo `error`:
+
+```json
+{
+  "status": "UP",
+  "message": "Simulador local SET/SIFEN activo en modo error."
+}
+```
+
+### 13.4. Cliente HTTP del simulador
+
+El cliente HTTP se implementa en:
+
+```text
+src/infrastructure/http/sifen_simulator_client.rs
+```
+
+Componentes principales:
+
+| Elemento | Propósito |
+| -------- | --------- |
+| `SifenSimulatorClient` | Enviar el XML firmado al simulador local. |
+| `SimulatorRequest` | Payload interno de envío. |
+| `SimulatorOutcome::Accepted` | Resultado para `200 OK`. |
+| `SimulatorOutcome::Rejected` | Resultado para `400/422`. |
+| `SimulatorOutcome::TechnicalFailure` | Resultado para `500`, timeout o error de conexión. |
+| `calcular_backoff_seconds` | Calcular backoff técnico controlado. |
+
+El payload enviado al simulador contiene:
+
+```json
+{
+  "facturaId": 26,
+  "traceId": "f3cd090d-c78a-4320-ae9d-ed0999c77d3a",
+  "xmlFirmado": "<FacturaElectronicaSimulada>...</FacturaElectronicaSimulada>"
+}
+```
+
+Reglas implementadas:
+
+- no se envían certificados;
+- no se envían contraseñas;
+- no se envía `DATABASE_URL`;
+- no se imprime el XML firmado como secreto;
+- los errores HTTP se traducen a resultados de dominio técnico del cliente;
+- el timeout se trata como fallo técnico reintentable.
+
+### 13.5. Variables de entorno de Backend-07
+
+Variables relevantes:
+
+```env
+SIFEN_SIMULATOR_URL=http://127.0.0.1:9090/recepcion
+SIFEN_SIMULATOR_TIMEOUT_SECONDS=10
+SIFEN_SIMULATOR_HOST=127.0.0.1
+SIFEN_SIMULATOR_PORT=9090
+SIFEN_SIMULATOR_MODE=success
+SIFEN_MAX_RETRIES=5
+```
+
+Notas:
+
+- `SIFEN_SIMULATOR_URL` es usada por el worker/cliente HTTP.
+- `SIFEN_SIMULATOR_HOST`, `SIFEN_SIMULATOR_PORT` y `SIFEN_SIMULATOR_MODE` son usadas por el binario `sifen_simulator`.
+- `SIFEN_MAX_RETRIES` define el máximo de intentos técnicos antes de mover a DLQ.
+- Los rechazos funcionales `400/422` no consumen retry ni DLQ.
+
+### 13.6. Mapeo de respuestas del simulador
+
+| Respuesta | Resultado interno | Estado final | `proceso_origen` | Retry | DLQ |
+| --------- | ----------------- | ------------ | ---------------- | ----- | --- |
+| `200` | `Accepted` | `Aprobada` | `simulador_set_respuesta_200` | No | No |
+| `400` | `Rejected` | `Rechazada` | `simulador_set_rechazo_funcional` | No | No |
+| `422` | `Rejected` | `Rechazada` | `simulador_set_rechazo_funcional` | No | No |
+| `500` | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler` | Sí | Solo al superar intentos |
+| Timeout | `TechnicalFailure` | `EnviadaSET` o `Error` | `retry_handler` o `dlq_handler` | Sí | Solo al superar intentos |
+
+### 13.7. Retry técnico y backoff
+
+El retry técnico se aplica únicamente para:
+
+```text
+500
+timeout
+error de conexión
+```
+
+No se aplica para:
+
+```text
+400
+422
+```
+
+Backoff validado:
+
+| Intento siguiente | Backoff |
+| ----------------: | ------: |
+| `1` | `2s` |
+| `2` | `4s` |
+| `3` | `8s` |
+| `4` | `16s` |
+| `5` | `32s` |
+
+El backoff se limita a 32 segundos para intentos superiores.
+
+Cuando todavía quedan intentos:
+
+```text
+EnviadaSET -> EnviadaSET
+proceso_origen = retry_handler
+error_codigo = SIMULATOR_TECHNICAL_FAILURE
+```
+
+El mensaje original se elimina de `sifen_jobs` después del commit, y se encola un nuevo mensaje con:
+
+```json
+{
+  "facturaId": 22,
+  "traceId": "dc090bfb-0440-4bea-ab26-a48f497323a2",
+  "attempt": 1,
+  "createdAt": "2026-06-05T17:07:25.372408800Z"
+}
+```
+
+### 13.8. DLQ funcional
+
+Al superar los intentos máximos, Backend-07 ejecuta:
+
+```text
+EnviadaSET -> Error
+proceso_origen = dlq_handler
+error_codigo = SIMULATOR_TECHNICAL_FAILURE_MAX_RETRIES
+```
+
+El payload enviado a `sifen_dlq` es:
+
+```json
+{
+  "facturaId": 26,
+  "traceId": "f3cd090d-c78a-4320-ae9d-ed0999c77d3a",
+  "attempt": 5,
+  "failedAt": "2026-06-05T18:24:09.921354100Z",
+  "reason": "simulator_server_error"
+}
+```
+
+Reglas implementadas:
+
+- la DLQ oficial es `sifen_dlq`;
+- no se crean colas desde Rust;
+- no se modifica el contrato PostgreSQL;
+- el mensaje original de `sifen_jobs` se elimina después del commit exitoso;
+- no se reencola en `sifen_jobs` si ya se alcanzó `SIFEN_MAX_RETRIES`.
+
+### 13.9. Evidencia funcional validada en TEST
+
+#### Caso `200 -> Aprobada`
+
+Simulador en modo `success`:
+
+```text
+HTTP/1.1 200 OK
+Simulador local SET/SIFEN activo en modo success.
+```
+
+Test real ejecutado:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:SIFEN_SIMULATOR_TEST_MODE="success"
+cargo test --test worker process_once_mensaje_valido_genera_xml_firma_envia_y_aprueba -- --nocapture
+```
+
+Resultado:
+
+```text
+test sifen_worker_test::process_once_mensaje_valido_genera_xml_firma_envia_y_aprueba ... ok
+```
+
+#### Caso `400/422 -> Rechazada sin DLQ`
+
+Simulador en modo `reject`:
+
+```text
+HTTP/1.1 200 OK
+Simulador local SET/SIFEN activo en modo reject.
+```
+
+Test real ejecutado:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:SIFEN_SIMULATOR_TEST_MODE="reject"
+cargo test --test worker process_once_mensaje_valido_genera_xml_firma_envia_y_rechaza_sin_dlq -- --nocapture
+```
+
+Resultado:
+
+```text
+test sifen_worker_test::process_once_mensaje_valido_genera_xml_firma_envia_y_rechaza_sin_dlq ... ok
+```
+
+Evidencia SQL validada:
+
+```text
+id_factura = 16
+estado = Rechazada
+intentos_envio = 0
+ultimo_error = simulator_functional_rejection
+proceso_origen = simulador_set_rechazo_funcional
+sifen_jobs = 0 filas
+sifen_dlq = 0 filas
+```
+
+#### Caso `500 -> retry_handler + reencolado`
+
+Simulador en modo `error`:
+
+```text
+HTTP/1.1 200 OK
+Simulador local SET/SIFEN activo en modo error.
+```
+
+Evidencia SQL validada:
+
+```text
+id_factura = 22
+estado = EnviadaSET
+intentos_envio = 1
+ultimo_error = simulator_server_error
+proceso_origen = retry_handler
+error_codigo = SIMULATOR_TECHNICAL_FAILURE
+sifen_jobs contiene nuevo mensaje con attempt = 1
+sifen_dlq = 0 filas
+```
+
+#### Caso `500 -> Error + DLQ al superar intentos`
+
+Simulador en modo `error` y mensaje preparado con `attempt = 4`.
+
+Test real ejecutado:
+
+```powershell
+$env:RUN_DB_TESTS="1"
+$env:SIFEN_SIMULATOR_TEST_MODE="error_dlq"
+cargo test --test worker process_once_mensaje_en_ultimo_intento_envia_a_dlq -- --nocapture
+```
+
+Resultado:
+
+```text
+test sifen_worker_test::process_once_mensaje_en_ultimo_intento_envia_a_dlq ... ok
+```
+
+Evidencia SQL validada:
+
+```text
+id_factura = 26
+estado = Error
+intentos_envio = 5
+ultimo_error = simulator_server_error
+proceso_origen = dlq_handler
+error_codigo = SIMULATOR_TECHNICAL_FAILURE_MAX_RETRIES
+sifen_jobs = 0 filas
+sifen_dlq contiene payload con attempt = 5
+```
+
+### 13.10. Pruebas automatizadas de Backend-07
+
+Backend-07 eleva la suite visible a 60 pruebas ejecutadas correctamente.
+
+Pruebas nuevas o actualizadas:
+
+| Prueba | Propósito |
+| ------ | --------- |
+| `status_200_mapea_a_accepted` | Verifica mapeo HTTP 200. |
+| `status_400_y_422_mapean_a_rejected` | Verifica mapeo funcional 400/422. |
+| `status_500_mapea_a_technical_failure` | Verifica mapeo técnico 500. |
+| `cliente_rechaza_timeout_cero` | Valida configuración inválida de timeout. |
+| `backoff_oficial_devuelve_2_4_8_16_32` | Valida backoff oficial. |
+| `simulator_success_retorna_accepted` | Prueba integración del cliente contra simulador `success`. |
+| `simulator_reject_400_retorna_rejected` | Prueba rechazo funcional 400. |
+| `simulator_reject_422_retorna_rejected` | Prueba rechazo funcional 422. |
+| `simulator_error_500_retorna_technical_failure` | Prueba error técnico 500. |
+| `simulator_timeout_retorna_technical_failure` | Prueba timeout. |
+| `dlq_payload_debe_serializarse_en_camel_case` | Valida serialización de payload DLQ. |
+| `dlq_payload_debe_deserializarse_desde_json_camel_case` | Valida deserialización DLQ. |
+| `dlq_payload_no_debe_contener_secretos` | Verifica que DLQ no exponga secretos. |
+| `factura_job_payload_retry_incrementa_attempt` | Valida payload de retry. |
+| `factura_job_payload_retry_rechaza_attempt_no_incremental` | Rechaza retry inválido. |
+| `factura_job_payload_retry_no_debe_contener_secretos` | Verifica que retry no exponga secretos. |
+| `process_once_mensaje_valido_genera_xml_firma_envia_y_aprueba` | Valida flujo real `success -> Aprobada`. |
+| `process_once_mensaje_valido_genera_xml_firma_envia_y_rechaza_sin_dlq` | Valida flujo real `reject -> Rechazada` sin DLQ. |
+| `process_once_mensaje_en_ultimo_intento_envia_a_dlq` | Valida flujo real `error -> Error + DLQ`. |
+
+Validación general ejecutada:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+src/lib.rs:                   39 tests OK
+src/main.rs:                   0 tests OK
+src/bin/sifen_simulator.rs:    3 tests OK
+tests/api.rs:                  3 tests OK
+tests/integration.rs:          1 test OK
+tests/queue.rs:                3 tests OK
+tests/simulator.rs:            5 tests OK
+tests/worker.rs:               6 tests OK
+Total visible:                60 tests OK
+```
+
+### 13.11. Archivos incorporados o modificados en Backend-07
+
+| Archivo | Cambio |
+| ------- | ------ |
+| `Cargo.toml` | Agrega o ajusta `reqwest` con `json` y `rustls-tls`. |
+| `Cargo.lock` | Actualiza lockfile de dependencias. |
+| `src/error.rs` | Agrega o utiliza error controlado para servicio externo. |
+| `src/infrastructure/mod.rs` | Expone el módulo `http`. |
+| `src/infrastructure/http/mod.rs` | Declara `sifen_simulator_client`. |
+| `src/infrastructure/http/sifen_simulator_client.rs` | Implementa cliente HTTP, outcome y backoff. |
+| `src/bin/sifen_simulator.rs` | Implementa simulador local SET/SIFEN. |
+| `src/infrastructure/db/factura_repository.rs` | Agrega limpieza/registro de errores e intentos de envío. |
+| `src/infrastructure/db/factura_evento_repository.rs` | Permite evento informativo para retry técnico. |
+| `src/infrastructure/queue/pgmq_queue.rs` | Agrega retry con delay, payload DLQ y envío a `sifen_dlq`. |
+| `src/worker/sifen_worker.rs` | Integra envío al simulador, success, reject, retry, backoff y DLQ. |
+| `tests/simulator.rs` | Declara suite del simulador. |
+| `tests/simulator/sifen_simulator_client_test.rs` | Pruebas de cliente contra simulador local. |
+| `tests/queue.rs` | Declara suite de cola. |
+| `tests/queue/dlq_payload_test.rs` | Pruebas de payload DLQ. |
+| `tests/worker/sifen_worker_test.rs` | Agrega pruebas reales para `Aprobada`, `Rechazada` y `Error + DLQ`. |
+| `README.md` | Documenta el cierre funcional de Backend-07. |
+
+### 13.12. Fuera de alcance preservado
+
+Backend-07 no implementa:
+
+- integración real con SET/SIFEN productivo;
+- firma digital legal productiva;
+- certificados reales;
+- validación fiscal real;
+- observabilidad avanzada;
+- métricas Prometheus;
+- tracing distribuido externo;
+- dashboard administrativo;
+- endpoint manual de retry;
+- limpieza automática de DLQ;
+- modificación de `database/migrations/`;
+- creación de colas desde Rust;
+- cambios al contrato PostgreSQL aprobado.
+
+### 13.13. Validaciones de cierre Backend-07
+
+Validaciones ejecutadas:
+
+```powershell
+cargo fmt
+cargo fmt --check
+cargo check
+cargo test --all-targets
+```
+
+Resultado:
+
+```text
+cargo fmt OK
+cargo fmt --check OK
+cargo check OK
+cargo test --all-targets OK
+```
+
+Validación de protección de base de datos:
+
+```powershell
+git status --short -- database/bootstrap database/migrations database/seeds database/verification database/status database/VERSION.md database/MIGRATION_RULES.md
+```
+
+Resultado:
+
+```text
+sin salida
+```
+
+Esto confirma que Backend-07 no modificó `database/`, no alteró migraciones, no creó colas nuevas y no cambió el contrato PostgreSQL aprobado.
+
+---
+
+
+## 14. Reglas de integración entre BD y Backend
 
 - El backend consume el contrato PostgreSQL aprobado; no lo redefine.
-- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05 y Backend-06.
+- La carpeta `database/` se preserva durante Backend-00, Backend-01, Backend-02, Backend-03, Backend-04, Backend-05, Backend-06 y Backend-07.
 - No se deben modificar migraciones, scripts de verificación, evidencias de cierre, `VERSION.md` ni `MIGRATION_RULES.md` como parte de fases backend.
 - El backend debe usar nombres calificados por schema en consultas consumibles por SQLx, por ejemplo `sifen.facturas`.
 - El endpoint `GET /health` no debe consultar PostgreSQL ni PGMQ.
@@ -1594,13 +2130,14 @@ Backend-06 no implementa:
 - Backend-05 no debe implementar XML, firma, simulador, reintentos ni DLQ funcional.
 - Backend-06 puede generar XML simulado, firmar de forma simulada, persistir `xml_generado` y `xml_firmado`, transicionar a `Firmada` y borrar mensajes procesados.
 - Backend-06 no debe implementar envío al simulador, backoff, reintentos técnicos ni DLQ funcional.
-- Las futuras integraciones con colas deberán respetar las colas oficiales `sifen_jobs` y `sifen_dlq`.
+- Backend-07 puede implementar envío al simulador local, cliente HTTP, backoff, reintentos técnicos y DLQ funcional, sin modificar el contrato PostgreSQL.
+- Backend-07 debe respetar las colas oficiales `sifen_jobs` y `sifen_dlq`, sin crear colas desde Rust.
 - La capa `src/domain/` debe mantener reglas de negocio internas sin reescribir el contrato físico de PostgreSQL.
 - Los secretos reales no deben versionarse en `.env`, `.env.example`, documentación ni commits.
 
 ---
 
-## 14. Configuración de entorno
+## 15. Configuración de entorno
 
 El archivo `.env.example` debe servir como plantilla segura para configuración local, sin incluir credenciales reales.
 
@@ -1621,6 +2158,11 @@ SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS=30
 SIFEN_MAX_RETRIES=5
 SIFEN_CERT_PATH=./certs/certificado_prueba.p12
 SIFEN_CERT_PASSWORD=changeit
+SIFEN_SIMULATOR_URL=http://127.0.0.1:9090/recepcion
+SIFEN_SIMULATOR_TIMEOUT_SECONDS=10
+SIFEN_SIMULATOR_HOST=127.0.0.1
+SIFEN_SIMULATOR_PORT=9090
+SIFEN_SIMULATOR_MODE=success
 RUST_LOG=info
 ```
 
@@ -1689,13 +2231,58 @@ cargo run
 
 > `SIFEN_CERT_PASSWORD=changeit` es un valor local de prueba. No usar certificados ni contraseñas productivas en este proyecto.
 
+Para ejecutar Backend-07 con simulador local y worker habilitado se recomienda usar dos terminales.
+
+Terminal 1 — simulador local SET/SIFEN:
+
+```powershell
+$env:SIFEN_SIMULATOR_HOST="127.0.0.1"
+$env:SIFEN_SIMULATOR_PORT="9090"
+$env:SIFEN_SIMULATOR_MODE="success"
+
+cargo run --bin sifen_simulator
+```
+
+Terminal 2 — backend con worker habilitado:
+
+```powershell
+$env:APP_NAME="sifen-async-bridge"
+$env:APP_ENV="test"
+$env:APP_HOST="127.0.0.1"
+$env:APP_PORT="8080"
+$env:RUST_LOG="info"
+$env:DATABASE_URL="postgres://usuario:password@127.0.0.1:5432/sifen-async-bridge-test"
+$env:SIFEN_QUEUE_NAME="sifen_jobs"
+$env:SIFEN_DLQ_NAME="sifen_dlq"
+$env:SIFEN_WORKER_ENABLED="true"
+$env:SIFEN_WORKER_POLL_INTERVAL_SECONDS="5"
+$env:SIFEN_WORKER_VISIBILITY_TIMEOUT_SECONDS="30"
+$env:SIFEN_MAX_RETRIES="5"
+$env:SIFEN_CERT_PATH="./certs/certificado_prueba.p12"
+$env:SIFEN_CERT_PASSWORD="changeit"
+$env:SIFEN_SIMULATOR_URL="http://127.0.0.1:9090/recepcion"
+$env:SIFEN_SIMULATOR_TIMEOUT_SECONDS="10"
+
+cargo run
+```
+
+Para validar modos del simulador:
+
+```powershell
+$env:SIFEN_SIMULATOR_MODE="success"   # 200 -> Aprobada
+$env:SIFEN_SIMULATOR_MODE="reject"    # 422 -> Rechazada
+$env:SIFEN_SIMULATOR_MODE="reject400" # 400 -> Rechazada
+$env:SIFEN_SIMULATOR_MODE="error"     # 500 -> retry o DLQ
+$env:SIFEN_SIMULATOR_MODE="timeout"   # timeout -> retry o DLQ
+```
+
 ---
 
-## 15. Validaciones de cierre del backend
+## 16. Validaciones de cierre del backend
 
 Ejecutar en PowerShell desde la raíz del repositorio.
 
-### 15.1. Validaciones generales
+### 16.1. Validaciones generales
 
 ```powershell
 cargo fmt
@@ -1705,7 +2292,7 @@ cargo clippy -- -D warnings
 cargo test --all-targets
 ```
 
-### 15.2. Evidencia esperada de Backend-00
+### 16.2. Evidencia esperada de Backend-00
 
 ```text
 Backend-00:
@@ -1719,7 +2306,7 @@ Backend-00:
 - cargo test --all-targets OK.
 ```
 
-### 15.3. Evidencia esperada de Backend-01
+### 16.3. Evidencia esperada de Backend-01
 
 ```text
 Backend-01:
@@ -1735,7 +2322,7 @@ Backend-01:
 - cargo test --all-targets OK.
 ```
 
-### 15.4. Evidencia esperada de Backend-02
+### 16.4. Evidencia esperada de Backend-02
 
 ```text
 Backend-02:
@@ -1751,7 +2338,7 @@ Backend-02:
 - cargo test --all-targets OK.
 ```
 
-### 15.5. Evidencia esperada de Backend-03
+### 16.5. Evidencia esperada de Backend-03
 
 ```text
 Backend-03:
@@ -1773,7 +2360,7 @@ Backend-03:
 - validación manual GET /facturas/1/eventos OK.
 ```
 
-### 15.6. Evidencia esperada de Backend-04
+### 16.6. Evidencia esperada de Backend-04
 
 ```text
 Backend-04:
@@ -1796,7 +2383,7 @@ Backend-04:
 ```
 
 
-### 15.7. Evidencia esperada de Backend-05
+### 16.7. Evidencia esperada de Backend-05
 
 ```text
 Backend-05:
@@ -1821,7 +2408,7 @@ Backend-05:
 ```
 
 
-### 15.8. Evidencia esperada de Backend-06
+### 16.8. Evidencia esperada de Backend-06
 
 ```text
 Backend-06:
@@ -1848,7 +2435,34 @@ Backend-06:
 - cargo test --all-targets OK.
 ```
 
-### 15.9. Validación real contra DB-06 en TEST
+
+### 16.9. Evidencia esperada de Backend-07
+
+```text
+Backend-07:
+- src/bin/sifen_simulator.rs implementa simulador local SET/SIFEN;
+- src/infrastructure/http/sifen_simulator_client.rs implementa cliente HTTP del simulador;
+- SifenWorker::process_once envía XML firmado al simulador local;
+- transición Firmada -> EnviadaSET usa proceso_origen = envio_simulador_set;
+- respuesta 200 transiciona EnviadaSET -> Aprobada con proceso_origen = simulador_set_respuesta_200;
+- respuesta 400/422 transiciona EnviadaSET -> Rechazada con proceso_origen = simulador_set_rechazo_funcional;
+- rechazo funcional no genera retry ni DLQ;
+- respuesta 500, timeout o error de conexión genera fallo técnico;
+- fallo técnico con intentos disponibles registra retry_handler y reencola en sifen_jobs con attempt incrementado;
+- backoff técnico validado con 2, 4, 8, 16 y 32 segundos;
+- fallo técnico al superar SIFEN_MAX_RETRIES transiciona EnviadaSET -> Error;
+- evento dlq_handler se registra con SIMULATOR_TECHNICAL_FAILURE_MAX_RETRIES;
+- payload se envía a sifen_dlq con facturaId, traceId, attempt, failedAt y reason;
+- mensaje original se elimina de sifen_jobs después del commit exitoso;
+- no se modifican database/migrations, database/verification, database/status, database/VERSION.md ni database/MIGRATION_RULES.md;
+- cargo fmt OK;
+- cargo fmt --check OK;
+- cargo check OK;
+- cargo test --all-targets OK;
+- pruebas reales success, reject y error_dlq ejecutadas contra PostgreSQL TEST y simulador local.
+```
+
+### 16.10. Validación real contra DB-06 en TEST
 
 Para activar las pruebas reales contra la base TEST aprobada:
 
@@ -1871,7 +2485,7 @@ cargo test --test worker -- --nocapture
 
 > Esta validación debe ejecutarse únicamente en un ambiente local o de prueba preparado para verificar el contrato DB-06.
 
-### 15.10. Prueba manual de `POST /facturas` contra TEST
+### 16.11. Prueba manual de `POST /facturas` contra TEST
 
 Con el servidor iniciado contra TEST:
 
@@ -1907,7 +2521,7 @@ HTTP/1.1 202 Accepted
 
 ---
 
-## 16. Estado por fases
+## 17. Estado por fases
 
 | Fase       | Componente    | Estado                      | Descripción |
 | ---------- | ------------- | --------------------------- | ----------- |
@@ -1925,16 +2539,23 @@ HTTP/1.1 202 Accepted
 | Backend-04 | Backend Rust  | Implementada                | PGMQ y encolado transaccional real de `POST /facturas`. |
 | Backend-05 | Backend Rust  | Implementada                | Worker asíncrono Tokio para consumo inicial de `sifen_jobs`, transición `Recibida` -> `EnProcesoFirma`, evento `worker_pgmq` y delete controlado. |
 | Backend-06 | Backend Rust  | Implementada                | Generación XML simulada, firma digital simulada, persistencia de `xml_generado`/`xml_firmado`, transición `EnProcesoFirma` -> `Firmada` y evento `firma_digital_simulada`. |
+| Backend-07 | Backend Rust  | Implementada                | Simulador local SET/SIFEN, cliente HTTP, transición `Firmada` -> `EnviadaSET`, respuestas `Aprobada`/`Rechazada`, retry técnico con backoff y DLQ funcional. |
 
 ---
 
-## 17. Próxima fase prevista del backend
+## 18. Próxima fase prevista del backend
 
 Las siguientes fases del backend deberán continuar sin afectar el contrato PostgreSQL ya aprobado.
 
-Después de Backend-06, la próxima fase prevista es Backend-07, orientada al envío del XML firmado al simulador SET/SIFEN local y la resiliencia del flujo asíncrono.
+Después de Backend-07, la próxima fase prevista es Backend-08. Esta fase deberá ejecutarse mediante su Mini-SKILL correspondiente y podrá orientarse, según la planificación del proyecto, a robustecer la operación posterior al simulador, por ejemplo:
 
-Backend-07 deberá ejecutarse mediante su Mini-SKILL correspondiente. En esa fase podrán incorporarse, de forma controlada y testeada, el cliente HTTP, el simulador local, la transición `Firmada` -> `EnviadaSET`, la evaluación de respuestas, reintentos, backoff y DLQ funcional.
+- separación operativa de binarios si corresponde;
+- endurecimiento del worker continuo;
+- observabilidad básica;
+- validaciones de operación;
+- pruebas e2e adicionales;
+- preparación para documentación o cierre de ciclo asíncrono;
+- cualquier otro alcance definido por el Mini-SKILL Backend-08.
 
 Reglas vigentes para la siguiente fase:
 
@@ -1942,13 +2563,13 @@ Reglas vigentes para la siguiente fase:
 - no alterar el contrato DB-06 desde el backend;
 - no crear colas físicas desde Rust;
 - mantener `FacturaStateService` como único punto autorizado para cambios reales de estado;
-- usar los procesos oficiales `envio_simulador_set`, `simulador_set_respuesta_200`, `simulador_set_rechazo_funcional`, `retry_handler` y `dlq_handler` según corresponda;
+- mantener los procesos oficiales ya validados por Backend-07;
 - no tratar rechazos funcionales `400/422` como errores técnicos reintentables;
 - cerrar la fase con validaciones, evidencia y commit independiente.
 
 ---
 
-## 18. Criterios de seguridad del repositorio
+## 19. Criterios de seguridad del repositorio
 
 - No versionar archivos `.env` reales.
 - No versionar certificados reales dentro de `certs/`.
@@ -1958,7 +2579,7 @@ Reglas vigentes para la siguiente fase:
 
 ---
 
-## 19. Estado actual resumido
+## 20. Estado actual resumido
 
 El proyecto `sifen-async-bridge` cuenta con un contrato PostgreSQL cerrado y aprobado hasta DB-06, listo para ser consumido por el backend Rust.
 
@@ -1976,4 +2597,6 @@ La Fase Backend-05 incorpora el worker asíncrono con Tokio para el consumo inic
 
 La Fase Backend-06 incorpora la generación XML simulada y la firma digital simulada. El worker ahora procesa mensajes desde `sifen_jobs`, genera XML, lo firma de forma simulada, persiste `xml_generado` y `xml_firmado`, transiciona `EnProcesoFirma` -> `Firmada` mediante `FacturaStateService`, registra el evento `firma_digital_simulada` y borra el mensaje únicamente después del éxito completo. La fase valida manual y automatizadamente el flujo contra TEST, mantiene intacto el contrato PostgreSQL y no adelanta envío al simulador, backoff, reintentos ni DLQ funcional.
 
-El proyecto queda preparado para continuar con Backend-07 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando hacia el envío al simulador SET/SIFEN y la resiliencia controlada del flujo.
+La Fase Backend-07 incorpora el simulador local SET/SIFEN, el cliente HTTP de envío, la transición `Firmada` -> `EnviadaSET`, el procesamiento de respuestas `200`, `400/422`, `500` y timeout, el retry técnico con backoff y el envío a `sifen_dlq` al superar intentos máximos. La fase valida `Aprobada`, `Rechazada` sin DLQ, retry con `retry_handler`, y `Error + dlq_handler`, manteniendo intacto el contrato PostgreSQL aprobado.
+
+El proyecto queda preparado para continuar con Backend-08 mediante un Mini-SKILL independiente, manteniendo la regla de no afectar el contrato PostgreSQL aprobado y avanzando de forma controlada sobre la operación posterior al simulador local SET/SIFEN.

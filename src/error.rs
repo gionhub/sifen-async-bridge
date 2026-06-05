@@ -1,4 +1,4 @@
-﻿use axum::{http::StatusCode, response::IntoResponse, Json};
+use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -26,6 +26,9 @@ pub enum AppError {
 
     #[error("servicio no listo: {0}")]
     ServiceNotReady(String),
+
+    #[error("servicio externo no disponible: {0}")]
+    ExternalServiceError(String),
 
     #[error("error controlado generando XML simulado")]
     XmlGenerationError,
@@ -61,6 +64,10 @@ impl AppError {
         Self::ServiceNotReady(message.into())
     }
 
+    pub fn external_service_error(message: impl Into<String>) -> Self {
+        Self::ExternalServiceError(message.into())
+    }
+
     pub fn xml_generation_error() -> Self {
         Self::XmlGenerationError
     }
@@ -86,6 +93,7 @@ impl AppError {
             Self::NotFound(_) => "NOT_FOUND",
             Self::Conflict(_) => "CONFLICT",
             Self::ServiceNotReady(_) => "SERVICE_NOT_READY",
+            Self::ExternalServiceError(_) => "EXTERNAL_SERVICE_ERROR",
             Self::XmlGenerationError => "XML_GENERATION_ERROR",
             Self::SigningError => "SIGNING_ERROR",
             Self::Database(_) => "DATABASE_ERROR",
@@ -102,6 +110,7 @@ impl AppError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::ServiceNotReady(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ExternalServiceError(_) => StatusCode::BAD_GATEWAY,
             Self::XmlGenerationError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::SigningError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -120,6 +129,9 @@ impl AppError {
             Self::NotFound(message) => message.clone(),
             Self::Conflict(message) => message.clone(),
             Self::ServiceNotReady(message) => message.clone(),
+            Self::ExternalServiceError(_) => {
+                "El simulador SET/SIFEN no se encuentra disponible o respondio con un error tecnico.".to_string()
+            }
             Self::XmlGenerationError => {
                 "Ocurrio un error controlado al generar el XML simulado.".to_string()
             }

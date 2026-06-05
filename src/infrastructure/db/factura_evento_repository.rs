@@ -131,6 +131,32 @@ impl FacturaEventoRepository {
         Ok(evento)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_evento_informativo(
+        tx: &mut Transaction<'_, Postgres>,
+        id_factura: i64,
+        estado_actual: EstadoFactura,
+        proceso_origen: ProcesoOrigen,
+        descripcion: &str,
+        intento: Option<i32>,
+        error_codigo: Option<&str>,
+        error_detalle: Option<&str>,
+        trace_id: Uuid,
+    ) -> Result<FacturaEventoRow, AppError> {
+        Self::insert_transicion(
+            tx,
+            id_factura,
+            estado_actual,
+            estado_actual,
+            proceso_origen,
+            descripcion,
+            intento,
+            error_codigo,
+            error_detalle,
+            trace_id,
+        )
+        .await
+    }
     pub async fn find_by_factura_id(
         pool: &PgPool,
         id_factura: i64,

@@ -44,6 +44,58 @@ impl PgmqQueue {
         Ok(msg_id)
     }
 
+    pub async fn send_retry_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        payload: &FacturaJobPayload,
+        delay_seconds: i32,
+    ) -> Result<i64, AppError> {
+        self.ensure_official_queue()?;
+
+        if delay_seconds <= 0 {
+            return Err(AppError::queue_unavailable());
+        }
+
+        let payload_json = payload.to_json_string()?;
+
+        let msg_id = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT pgmq.send($1, $2::jsonb, $3)
+            "#,
+        )
+        .bind(&self.queue_name)
+        .bind(payload_json)
+        .bind(delay_seconds)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| AppError::queue_unavailable())?;
+
+        Ok(msg_id)
+    }
+    pub async fn send_to_dlq_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        dlq_name: &str,
+        payload: &DlqPayload,
+    ) -> Result<i64, AppError> {
+        ensure_official_dlq(dlq_name)?;
+
+        let payload_json =
+            serde_json::to_string(payload).map_err(|_| AppError::queue_unavailable())?;
+
+        let msg_id = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT pgmq.send($1, $2::jsonb)
+            "#,
+        )
+        .bind(dlq_name)
+        .bind(payload_json)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| AppError::queue_unavailable())?;
+
+        Ok(msg_id)
+    }
     pub async fn read_one(
         &self,
         pool: &PgPool,
@@ -145,6 +197,23 @@ impl PgmqQueue {
     }
 }
 
+fn ensure_official_dlq(dlq_name: &str) -> Result<(), AppError> {
+    if dlq_name != "sifen_dlq" {
+        return Err(AppError::queue_unavailable());
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DlqPayload {
+    pub factura_id: i64,
+    pub trace_id: Uuid,
+    pub attempt: i32,
+    pub failed_at: DateTime<Utc>,
+    pub reason: String,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PgmqMessage<T> {
     pub msg_id: i64,
@@ -173,6 +242,22 @@ impl FacturaJobPayload {
         }
     }
 
+    pub fn retry_from(original: &Self, next_attempt: i32) -> Result<Self, AppError> {
+        if next_attempt <= original.attempt {
+            return Err(AppError::queue_unavailable());
+        }
+
+        if next_attempt <= 0 {
+            return Err(AppError::queue_unavailable());
+        }
+
+        Ok(Self {
+            factura_id: original.factura_id,
+            trace_id: original.trace_id,
+            attempt: next_attempt,
+            created_at: Utc::now(),
+        })
+    }
     pub fn to_json_string(&self) -> Result<String, AppError> {
         serde_json::to_string(self).map_err(|_| {
             AppError::internal_with_message("No fue posible serializar el payload interno de cola.")
@@ -288,5 +373,54 @@ mod tests {
         assert_eq!(message.msg_id, 10);
         assert_eq!(message.read_ct, 1);
         assert_eq!(message.message, payload);
+    }
+
+    #[test]
+    fn factura_job_payload_retry_incrementa_attempt() {
+        let original = FacturaJobPayload::new(
+            1001,
+            Uuid::parse_str("00000000-0000-4000-8000-000000000001").expect("uuid valido"),
+        );
+
+        let retry = FacturaJobPayload::retry_from(&original, 1).expect("payload retry valido");
+
+        assert_eq!(retry.factura_id, original.factura_id);
+        assert_eq!(retry.trace_id, original.trace_id);
+        assert_eq!(retry.attempt, 1);
+        assert!(retry.created_at >= original.created_at);
+    }
+
+    #[test]
+    fn factura_job_payload_retry_rechaza_attempt_no_incremental() {
+        let original = FacturaJobPayload::new(
+            1001,
+            Uuid::parse_str("00000000-0000-4000-8000-000000000001").expect("uuid valido"),
+        );
+
+        let same_attempt = FacturaJobPayload::retry_from(&original, 0);
+        assert!(same_attempt.is_err());
+
+        let negative_attempt = FacturaJobPayload::retry_from(&original, -1);
+        assert!(negative_attempt.is_err());
+    }
+
+    #[test]
+    fn factura_job_payload_retry_no_debe_contener_secretos() {
+        let original = FacturaJobPayload::new(
+            1001,
+            Uuid::parse_str("00000000-0000-4000-8000-000000000001").expect("uuid valido"),
+        );
+
+        let retry = FacturaJobPayload::retry_from(&original, 1).expect("payload retry valido");
+
+        let json = retry.to_json_string().expect("payload retry serializable");
+
+        assert!(json.contains("\"attempt\":1"));
+        assert!(!json.contains("DATABASE_URL"));
+        assert!(!json.contains("SIFEN_CERT_PASSWORD"));
+        assert!(!json.contains("xmlFirmado"));
+        assert!(!json.contains("password"));
+        assert!(!json.contains("postgres://"));
+        assert!(!json.contains("BEGIN PRIVATE KEY"));
     }
 }

@@ -1,4 +1,4 @@
-﻿use chrono::{DateTime, Utc};
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 
@@ -126,6 +126,64 @@ impl FacturaRepository {
         Ok(result.rows_affected())
     }
 
+    pub async fn registrar_intento_envio(
+        tx: &mut Transaction<'_, Postgres>,
+        id_factura: i64,
+        intentos_envio: i32,
+        ultimo_error: &str,
+    ) -> Result<(), AppError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE sifen.facturas
+            SET
+                intentos_envio = $2,
+                ultimo_error = $3,
+                updated_at = now()
+            WHERE id_factura = $1
+            "#,
+        )
+        .bind(id_factura)
+        .bind(intentos_envio)
+        .bind(ultimo_error)
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::from)?;
+
+        if result.rows_affected() != 1 {
+            return Err(AppError::Conflict(format!(
+                "No se pudo registrar el intento de envio para la factura {id_factura}."
+            )));
+        }
+
+        Ok(())
+    }
+
+    pub async fn limpiar_error_envio(
+        tx: &mut Transaction<'_, Postgres>,
+        id_factura: i64,
+    ) -> Result<(), AppError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE sifen.facturas
+            SET
+                ultimo_error = NULL,
+                updated_at = now()
+            WHERE id_factura = $1
+            "#,
+        )
+        .bind(id_factura)
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::from)?;
+
+        if result.rows_affected() != 1 {
+            return Err(AppError::Conflict(format!(
+                "No se pudo limpiar el ultimo error para la factura {id_factura}."
+            )));
+        }
+
+        Ok(())
+    }
     pub async fn guardar_xml_generado(
         tx: &mut Transaction<'_, Postgres>,
         id_factura: i64,
